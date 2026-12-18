@@ -122,7 +122,7 @@ class _LoginScreenState extends State<LoginScreen> {
                           ),
                           const SizedBox(height: 4),
                           const Text(
-                            'خاص بمديري الأقسام فقط — إدارة طلبات ومنتجات قسمك',
+                            'لمديري الأقسام والمدير العام — إدارة طلبات ومنتجات قسمك',
                             style: TextStyle(
                               fontFamily: 'Tajawal',
                               fontSize: 12,
