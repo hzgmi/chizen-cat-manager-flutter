@@ -284,8 +284,8 @@ class CatService {
     final productsF = _safe(() => db.collection('products').limit(1000).get());
     final notificationsF = _notificationsQuery();
     final suppliersF = _safe(loadSuppliers);
-    final settingsF = _safe(fetchConfig('settings'));
-    final catsF = _safe(fetchConfig('categories'));
+    final settingsF = _safe(() => fetchConfig('settings'));
+    final catsF = _safe(() => fetchConfig('categories'));
 
     final ordersSnap = await ordersF;
     final productsSnap = await productsF;
