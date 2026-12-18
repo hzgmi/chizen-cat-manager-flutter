@@ -11,6 +11,7 @@ import '../orders/orders_view.dart';
 import '../products/products_view.dart';
 import '../reports/reports_view.dart';
 import '../settings/settings_view.dart';
+import 'choose_category.dart';
 
 enum CatTab {
   home,
@@ -69,6 +70,13 @@ class _CatShellState extends State<CatShell> {
     }
   }
 
+  Future<void> _pickCategory(CatController c) async {
+    final picked = await showCatPickerDialog(context, current: c.myCat);
+    if (!mounted || picked == null) return;
+    if (picked == c.myCat) return;
+    await c.selectCategory(picked);
+  }
+
   Future<void> _logout(CatController c) async {
     final ok = await showConfirmDialog(
       context,
@@ -84,6 +92,16 @@ class _CatShellState extends State<CatShell> {
   @override
   Widget build(BuildContext context) {
     final c = CatScope.of(context);
+    // المدير العام فقط: شاشة اختيار القسم قبل تحميل بيانات أي قسم.
+    if (c.isSuper && !c.hasCategory) {
+      return ChooseCategoryView(
+        name: c.me?.name ?? '',
+        onPick: (key) {
+          c.selectCategory(key);
+        },
+        onLogout: () => _logout(c),
+      );
+    }
     final isWide = MediaQuery.sizeOf(context).width >= 1000;
     final pending = c.pendingOrders.length;
     final unread = c.unreadNotifications;
@@ -112,6 +130,8 @@ class _CatShellState extends State<CatShell> {
                 refreshing: c.refreshing,
                 onRefresh: () => _refresh(c),
                 onLogout: () => _logout(c),
+                isSuper: c.isSuper,
+                onChangeCategory: () => _pickCategory(c),
               ),
               Expanded(
                 child: Column(
@@ -126,6 +146,8 @@ class _CatShellState extends State<CatShell> {
                       onNotifications: () => _go(CatTab.notifications),
                       onBack: null,
                       compact: false,
+                      isSuper: c.isSuper,
+                      onChangeCategory: () => _pickCategory(c),
                     ),
                     Expanded(
                       child: Center(
@@ -173,6 +195,8 @@ class _CatShellState extends State<CatShell> {
                 onNotifications: () => _go(CatTab.notifications),
                 onBack: showBack ? () => _go(CatTab.more) : null,
                 compact: true,
+                isSuper: c.isSuper,
+                onChangeCategory: () => _pickCategory(c),
               ),
               Expanded(child: content),
             ],
@@ -259,6 +283,8 @@ class _TopHeader extends StatelessWidget {
     required this.onNotifications,
     required this.onBack,
     required this.compact,
+    required this.isSuper,
+    required this.onChangeCategory,
   });
 
   final CatTab tab;
@@ -270,6 +296,8 @@ class _TopHeader extends StatelessWidget {
   final VoidCallback onNotifications;
   final VoidCallback? onBack;
   final bool compact;
+  final bool isSuper;
+  final VoidCallback onChangeCategory;
 
   @override
   Widget build(BuildContext context) {
@@ -319,6 +347,10 @@ class _TopHeader extends StatelessWidget {
                         tone: 'violet',
                         fontSize: 11,
                       ),
+                    if (isSuper && !compact) ...[
+                      const SizedBox(width: 8),
+                      _ChangeCategoryPill(onTap: onChangeCategory),
+                    ],
                   ],
                 ),
                 if (!compact)
@@ -333,6 +365,17 @@ class _TopHeader extends StatelessWidget {
               ],
             ),
           ),
+          if (isSuper && compact) ...[
+            ChzIconButton(
+              icon: Icons.category_rounded,
+              tooltip: 'تغيير القسم',
+              color: ChzColors.amberLight,
+              background: const Color(0x26F59E0B),
+              borderColor: const Color(0x55F59E0B),
+              onTap: onChangeCategory,
+            ),
+            const SizedBox(width: 8),
+          ],
           Stack(
             clipBehavior: Clip.none,
             children: [
@@ -408,6 +451,8 @@ class _Sidebar extends StatelessWidget {
     required this.refreshing,
     required this.onRefresh,
     required this.onLogout,
+    required this.isSuper,
+    required this.onChangeCategory,
   });
 
   final CatTab tab;
@@ -419,6 +464,8 @@ class _Sidebar extends StatelessWidget {
   final bool refreshing;
   final VoidCallback onRefresh;
   final VoidCallback onLogout;
+  final bool isSuper;
+  final VoidCallback onChangeCategory;
 
   @override
   Widget build(BuildContext context) {
@@ -513,6 +560,11 @@ class _Sidebar extends StatelessWidget {
                 ),
               ),
             ),
+            if (isSuper)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 8, 14, 0),
+                child: _ChangeCategoryPill(onTap: onChangeCategory, expanded: true),
+              ),
             Expanded(
               child: ListView(
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
@@ -966,6 +1018,49 @@ class _MoreMenu extends StatelessWidget {
           onTap: onLogout,
         ),
       ],
+    );
+  }
+}
+
+/// زر «تغيير القسم» — يظهر للمدير العام فقط (في الشريط الجانبي والترويسة).
+class _ChangeCategoryPill extends StatelessWidget {
+  const _ChangeCategoryPill({required this.onTap, this.expanded = false});
+
+  final VoidCallback onTap;
+  final bool expanded;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: const Color(0x26F59E0B),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(10),
+        side: const BorderSide(color: Color(0x55F59E0B)),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          child: Row(
+            mainAxisSize: expanded ? MainAxisSize.max : MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: const [
+              Icon(Icons.category_rounded, size: 14, color: ChzColors.amberLight),
+              SizedBox(width: 6),
+              Text(
+                'تغيير القسم',
+                style: TextStyle(
+                  fontFamily: 'Tajawal',
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w800,
+                  color: ChzColors.amberLight,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

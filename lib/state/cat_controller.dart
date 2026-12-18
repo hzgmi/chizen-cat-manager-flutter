@@ -98,6 +98,7 @@ class CatController extends ChangeNotifier {
   }
 
   String get uid => me?.uid ?? '';
+  bool get isSuper => me?.isSuper ?? false;
   String get catName => catNameOf(myCat);
   bool get hasCategory => myCat.trim().isNotEmpty;
 
@@ -179,6 +180,8 @@ class CatController extends ChangeNotifier {
     final seq = ++_authSeq;
     _cancelLive();
     signingIn = false;
+    final prevUid = me?.uid ?? '';
+    final prevCat = myCat;
     final service = _service;
     if (service == null) return;
 
@@ -223,7 +226,7 @@ class CatController extends ChangeNotifier {
     }
     if (seq != _authSeq || _disposed) return;
 
-    final profile = resolution.profile;
+    var profile = resolution.profile;
     if (!resolution.isCatManager || profile == null) {
       _pendingAuthError = resolution.reason.isEmpty
           ? 'هذا الحساب ليس حساب مدير قسم.'
@@ -243,7 +246,31 @@ class CatController extends ChangeNotifier {
       return;
     }
 
+    // المدير العام: إن اختار قسماً في نفس الجلسة نُبقيه عند إعادة المحاولة/التحديث.
+    if (profile.isSuper &&
+        !profile.hasCategory &&
+        prevCat.trim().isNotEmpty &&
+        prevUid == profile.uid) {
+      profile = profile.copyWith(category: prevCat.trim());
+    }
+
     if (!profile.hasCategory) {
+      if (profile.isSuper) {
+        // المدير العام يدخل إلى شاشة التطبيق ويظهر له زر اختيار القسم.
+        me = profile;
+        myCat = '';
+        orders = [];
+        products = [];
+        suppliers = [];
+        notifications = [];
+        _pByIdCache = null;
+        _lastOrderDoc = null;
+        hasMoreOrders = false;
+        dataError = null;
+        status = CatStatus.ready;
+        _notify();
+        return;
+      }
       me = profile;
       myCat = '';
       status = CatStatus.noCategory;
@@ -380,6 +407,7 @@ class CatController extends ChangeNotifier {
 
   Future<String?> refresh() async {
     if (refreshing || status != CatStatus.ready) return null;
+    if (isSuper && myCat.trim().isEmpty) return null;
     final service = _service;
     if (service == null) return null;
     refreshing = true;
@@ -408,6 +436,48 @@ class CatController extends ChangeNotifier {
     dataError = null;
     await _onAuthChanged(user);
     return null;
+  }
+
+  /// المدير العام فقط: يختار القسم الذي يريد إدارته (طلباته ومنتجاته وتقاريره)
+  /// داخل الجلسة الحالية دون تعديل أي بيانات في Firestore.
+  Future<String?> selectCategory(String cat) async {
+    final profile = me;
+    final service = _service;
+    final chosen = cat.trim();
+    if (profile == null || !profile.isSuper) {
+      return 'اختيار القسم متاح للمدير العام فقط';
+    }
+    if (chosen.isEmpty) return 'اختر قسماً';
+    if (service == null) return 'التطبيق غير جاهز';
+    final seq = ++_authSeq;
+    _cancelLive();
+    me = profile.copyWith(category: chosen);
+    myCat = chosen;
+    orders = [];
+    products = [];
+    notifications = [];
+    _pByIdCache = null;
+    _lastOrderDoc = null;
+    hasMoreOrders = false;
+    loadingMoreOrders = false;
+    dataError = null;
+    status = CatStatus.loading;
+    _notify();
+    try {
+      final bundle = await service.loadAll();
+      if (_disposed || seq != _authSeq) return null;
+      _applyBundle(bundle);
+      status = CatStatus.ready;
+      _notify();
+      _startLive();
+      return null;
+    } catch (e) {
+      if (_disposed || seq != _authSeq) return null;
+      dataError = friendlyError(e);
+      status = CatStatus.failure;
+      _notify();
+      return dataError;
+    }
   }
 
   Future<String?> loadMoreOrders() async {

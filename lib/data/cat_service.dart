@@ -70,6 +70,7 @@ class CatProfile {
     required this.role,
     required this.category,
     this.notifOrders = true,
+    this.isSuper = false,
   });
 
   final String uid;
@@ -80,16 +81,27 @@ class CatProfile {
   final String? category;
   final bool notifOrders;
 
+  /// المدير العام (super_admin / superadmin): يدخل التطبيق كمدير عام
+  /// ويختار القسم الذي يريد إدارته من داخل التطبيق (زر اختيار القسم).
+  final bool isSuper;
+
   bool get hasCategory => (category ?? '').trim().isNotEmpty;
 
-  CatProfile copyWith({String? name, String? phone, bool? notifOrders}) => CatProfile(
+  CatProfile copyWith({
+    String? name,
+    String? phone,
+    bool? notifOrders,
+    String? category,
+  }) =>
+      CatProfile(
         uid: uid,
         email: email,
         name: name ?? this.name,
         phone: phone ?? this.phone,
         role: role,
-        category: category,
+        category: category ?? this.category,
         notifOrders: notifOrders ?? this.notifOrders,
+        isSuper: isSuper,
       );
 }
 
@@ -176,8 +188,10 @@ class CatService {
     }
   }
 
-  /// فحص صلاحية مدير القسم مع نفس منطق قواعد Firestore:
-  /// - الدور: users/{uid}.role == cat_manager أو admins/{uid}.role == cat_manager
+  /// فحص صلاحية الدخول للتطبيق:
+  /// - مدير قسم: users/{uid}.role == cat_manager أو admins/{uid}.role == cat_manager
+  /// - المدير العام (super_admin / superadmin): مسموح له أيضاً، ويختار القسم
+  ///   الذي يريد إدارته من داخل التطبيق (زر اختيار القسم).
   /// - القسم: users/{uid}.assignedCategory إن وُجد المستند والقيمة != null،
   ///   وإلا admins/{uid}.assignedCategory.
   Future<CatResolution> resolveManager(User user) async {
@@ -201,20 +215,16 @@ class CatService {
     final adminRole = asString(adminData['role']).trim();
     final userRole = asString(userData['role']).trim();
     final isCat = adminRole == 'cat_manager' || userRole == 'cat_manager';
+    final isSuper = adminRole == 'super_admin' ||
+        adminRole == 'superadmin' ||
+        userRole == 'super_admin' ||
+        userRole == 'superadmin';
     final roleLabel = adminRole.isNotEmpty ? adminRole : userRole;
 
-    if (!isCat) {
-      final String reason;
-      if (adminRole == 'super_admin' ||
-          adminRole == 'superadmin' ||
-          userRole == 'super_admin' ||
-          userRole == 'superadmin') {
-        reason = 'هذا الحساب مدير عام — استخدم تطبيق الإدارة العامة.';
-      } else if (roleLabel.isEmpty) {
-        reason = 'هذا الحساب ليس حساب مدير قسم.';
-      } else {
-        reason = 'هذا الحساب ($roleLabel) ليس حساب مدير قسم.';
-      }
+    if (!isCat && !isSuper) {
+      final reason = roleLabel.isEmpty
+          ? 'هذا الحساب ليس حساب مدير قسم.'
+          : 'هذا الحساب ($roleLabel) ليس حساب مدير قسم.';
       return CatResolution(isCatManager: false, role: roleLabel, reason: reason);
     }
 
@@ -249,6 +259,7 @@ class CatService {
         role: roleLabel.isNotEmpty ? roleLabel : 'cat_manager',
         category: assigned,
         notifOrders: userData['notifOrders'] != false,
+        isSuper: isSuper,
       ),
     );
   }

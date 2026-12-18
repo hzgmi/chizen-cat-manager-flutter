@@ -11,6 +11,27 @@ import 'models.dart';
 /// - supermarket | food | groceries | school
 /// - أي قيمة أخرى: نفسها فقط (مثل fashion و accessories)
 
+/// خيارات الأقسام الأساسية الثمانية (نفس مفاتيح لوحة الإدارة) — تُستخدم
+/// لاختيار المدير العام للقسم الذي يريد إدارته من داخل التطبيق.
+class CatChoice {
+  const CatChoice(this.key, this.label, this.emoji);
+
+  final String key;
+  final String label;
+  final String emoji;
+}
+
+const List<CatChoice> kCatChoices = [
+  CatChoice('electronics', 'الإلكترونيات والهواتف', '📱'),
+  CatChoice('fashion', 'الأزياء والموضة', '👜'),
+  CatChoice('clothing', 'الملابس والإكسسوارات', '👕'),
+  CatChoice('shoes_bags', 'الأحذية والحقائب', '👟'),
+  CatChoice('beauty', 'الجمال والعطور', '💄'),
+  CatChoice('kids_sports', 'الأطفال والرياضة', '🧸'),
+  CatChoice('home', 'المنزل والأثاث', '🏠'),
+  CatChoice('supermarket', 'السوبر ماركت', '🛒'),
+];
+
 const Map<String, String> kCatDisplayNames = {
   'electronics': 'الإلكترونيات',
   'fashion': 'الأزياء',
