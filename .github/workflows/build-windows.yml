@@ -1,0 +1,150 @@
+name: Build Windows Desktop
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Windows desktop installer (Cat Manager)
+    runs-on: windows-2022
+    timeout-minutes: 75
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.29.3'
+          channel: stable
+          cache: true
+
+      - name: Flutter version
+        run: flutter --version
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Check mirror token
+        shell: pwsh
+        env:
+          PUBLIC_REPO_TOKEN: ${{ secrets.PUBLIC_REPO_TOKEN }}
+        run: |
+          if ($env:PUBLIC_REPO_TOKEN) { "HAS_MIRROR=1" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8 }
+          else { "HAS_MIRROR=0" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8 }
+
+      - name: Analyze (non-blocking)
+        continue-on-error: true
+        run: flutter analyze --no-fatal-infos
+
+      - name: Set up MSVC toolchain
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Patch Firebase SDK Snappy for non-AVX/BMI2 CPUs
+        shell: pwsh
+        run: |
+          & "$env:GITHUB_WORKSPACE\.github\scripts\patch_firebase_windows.ps1"
+
+      - name: Build Windows release
+        run: flutter build windows --release
+
+      - name: Patch Windows GLES2 blit fallback for older GPUs
+        shell: pwsh
+        run: |
+          & "$env:GITHUB_WORKSPACE\.github\scripts\patch_windows_gles2_blit.ps1"
+
+      - name: Stage app files
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem -Path "build\windows" -Recurse -Filter "CHIZENCatManager.exe" |
+            Where-Object { $_.FullName -like "*\Release\*" } |
+            Select-Object -First 1
+          if (-not $exe) { throw "CHIZENCatManager.exe not found in build output" }
+          $releaseDir = $exe.Directory.FullName
+          Write-Host "Release dir: $releaseDir"
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Get-ChildItem -Path $releaseDir -Force | Copy-Item -Destination dist -Recurse -Force
+          Get-ChildItem dist
+
+      - name: Build installer (Inno Setup)
+        shell: pwsh
+        run: |
+          $candidates = @(
+            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+            "${env:ProgramFiles}\Inno Setup 6\ISCC.exe"
+          )
+          $iscc = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress
+            $iscc = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          }
+          if (-not $iscc) { throw "ISCC.exe not found" }
+          & $iscc "installer\chizen-cat-manager.iss"
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed with exit code $LASTEXITCODE" }
+          $setup = "installer-output\CHIZEN-CatManager-Setup-1.0.0.exe"
+          if (-not (Test-Path $setup)) { throw "Installer not found: $setup" }
+          Compress-Archive -Path "dist\*" -DestinationPath "installer-output\CHIZEN-CatManager-1.0.0-windows-portable.zip" -Force
+          Get-ChildItem installer-output
+
+      - name: Upload installer artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: chizen-cat-manager-windows-1.0.0
+          path: |
+            installer-output/CHIZEN-CatManager-Setup-1.0.0.exe
+            installer-output/CHIZEN-CatManager-1.0.0-windows-portable.zip
+          retention-days: 30
+
+      - name: Publish GitHub Release (Windows)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.0-cat-manager-windows
+          name: CHIZEN Cat Manager 1.0.0 — Windows Desktop
+          make_latest: false
+          fail_on_unmatched_files: true
+          body: |
+            نسخة CHIZEN Cat Manager 1.0.0 لسطح المكتب (Windows 64-bit) — تطبيق مدير القسم المستقل.
+
+            - `CHIZEN-CatManager-Setup-1.0.0.exe` — مثبّت ويندوز (اختصارات سطح المكتب وقائمة ابدأ)
+            - `CHIZEN-CatManager-1.0.0-windows-portable.zip` — نسخة محمولة بدون تثبيت
+
+            ملاحظات:
+            - المثبّت غير موقّع رقمياً؛ قد يظهر تحذير SmartScreen — اختر «مزيد من المعلومات» ثم «تشغيل على أي حال».
+            - يعمل على نفس قاعدة بيانات CHIZEN (Firestore `cheezan-app`) — تسجيل الدخول بحساب مدير القسم (`cat_manager`) فقط.
+            - مُحسّن للأجهزة القديمة (بدون AVX/BMI2 + دعم GLES2 للمعالجات الرسومية القديمة) ويعمل على شاشات 1366×768.
+            - يشمل: لوحة الرئيسية، إدارة طلبات القسم وتأكيد/رفض/إرجاع توفر الأصناف، إبلاغ العملاء عبر واتساب وإشعار داخل التطبيق، إرسال الطلبات للموردين (فردي وجماعي)، إدارة منتجات القسم (إضافة/تعديل/حذف/إخفاء)، الإشعارات، التقارير، الإعدادات، تسجيل الخروج.
+          files: |
+            installer-output/CHIZEN-CatManager-Setup-1.0.0.exe
+            installer-output/CHIZEN-CatManager-1.0.0-windows-portable.zip
+
+      - name: Mirror Windows files to public downloads repo
+        if: env.HAS_MIRROR == '1'
+        uses: softprops/action-gh-release@v2
+        with:
+          repository: hzgmi/chizen-downloads
+          token: ${{ secrets.PUBLIC_REPO_TOKEN }}
+          tag_name: v1.0.0-cat-manager-windows
+          name: CHIZEN Cat Manager 1.0.0 — Windows Desktop
+          make_latest: false
+          fail_on_unmatched_files: true
+          body: |
+            نسخة CHIZEN Cat Manager 1.0.0 لسطح المكتب (Windows 64-bit) — تطبيق مدير القسم المستقل.
+
+            - `CHIZEN-CatManager-Setup-1.0.0.exe` — مثبّت ويندوز (اختصارات سطح المكتب وقائمة ابدأ)
+            - `CHIZEN-CatManager-1.0.0-windows-portable.zip` — نسخة محمولة بدون تثبيت
+
+            ملاحظات:
+            - المثبّت غير موقّع رقمياً؛ قد يظهر تحذير SmartScreen — اختر «مزيد من المعلومات» ثم «تشغيل على أي حال».
+            - يعمل على نفس قاعدة بيانات CHIZEN (Firestore `cheezan-app`) — تسجيل الدخول بحساب مدير القسم (`cat_manager`) فقط.
+            - مُحسّن للأجهزة القديمة (بدون AVX/BMI2 + دعم GLES2 للمعالجات الرسومية القديمة) ويعمل على شاشات 1366×768.
+            - يشمل: لوحة الرئيسية، إدارة طلبات القسم وتأكيد/رفض/إرجاع توفر الأصناف، إبلاغ العملاء عبر واتساب وإشعار داخل التطبيق، إرسال الطلبات للموردين (فردي وجماعي)، إدارة منتجات القسم (إضافة/تعديل/حذف/إخفاء)، الإشعارات، التقارير، الإعدادات، تسجيل الخروج.
+          files: |
+            installer-output/CHIZEN-CatManager-Setup-1.0.0.exe
+            installer-output/CHIZEN-CatManager-1.0.0-windows-portable.zip
