@@ -34,8 +34,8 @@ jobs:
       - name: Disable firebase_auth Windows EventChannels
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
           & "$env:GITHUB_WORKSPACE\.github\scripts\patch_auth_eventchannels.ps1"
-          if ($LASTEXITCODE -ne 0) { throw "patch_auth_eventchannels.ps1 failed ($LASTEXITCODE)" }
 
       - name: Check mirror token
         shell: pwsh

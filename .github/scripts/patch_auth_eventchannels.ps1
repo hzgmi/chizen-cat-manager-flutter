@@ -78,3 +78,4 @@ if (-not $patchedAny) {
 }
 
 Write-Host 'firebase_auth EventChannels disabled for Windows build OK'
+exit 0
