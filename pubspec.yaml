@@ -18,6 +18,10 @@ dependencies:
   shared_preferences: ^2.3.3
   url_launcher: ^6.3.1
 
+  # صور المنتج: اختيار من الجهاز + ضغط محلي قبل الرفع
+  image_picker: 1.2.1
+  image: 4.5.4
+
   # Firebase — نفس مشروع cheezan-app (نسخ مثبّتة بدقة لضمان ثبات البناء)
   firebase_core: 3.13.0
   firebase_auth: 5.5.2

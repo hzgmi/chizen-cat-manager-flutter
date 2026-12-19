@@ -1,70 +1,14 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 
 import '../../app/theme.dart';
 import '../../core/format.dart';
-import '../../data/cat_cats.dart';
 import '../../data/models.dart';
 import '../../state/cat_controller.dart';
 import '../../widgets/common.dart';
 import '../more/more_widgets.dart';
-
-const List<String> kAllSizes = [
-  'XS',
-  'S',
-  'M',
-  'L',
-  'XL',
-  'XXL',
-  '3XL',
-  '36',
-  '38',
-  '40',
-  '42',
-  '44',
-];
-
-String _imgUrlOf(dynamic v) {
-  if (v == null) return '';
-  if (v is String) return v.trim();
-  if (v is Map) {
-    return asString(v['url'] ?? v['src'] ?? v['image'] ?? v['path']).trim();
-  }
-  return '';
-}
-
-List<String> normalizeProductImages(Map<String, dynamic> p) {
-  final out = <String>[];
-  for (final v in asList(p['images'])) {
-    final u = _imgUrlOf(v);
-    if (u.isNotEmpty && !out.contains(u)) out.add(u);
-  }
-  final main = _imgUrlOf(p['img']);
-  if (main.isNotEmpty && !out.contains(main)) out.insert(0, main);
-  return out;
-}
-
-List<Map<String, String>> _normalizeColors(Map<String, dynamic> p) {
-  final out = <Map<String, String>>[];
-  for (final v in asList(p['colors'])) {
-    if (v is String) {
-      final n = v.trim();
-      if (n.isNotEmpty) out.add({'name': n, 'hex': '#000000'});
-    } else if (v is Map) {
-      final name = asString(v['name'] ?? v['label']).trim();
-      if (name.isEmpty) continue;
-      final hex = asString(v['hex'] ?? v['value']).trim();
-      out.add({'name': name, 'hex': hex.isEmpty ? '#000000' : hex});
-    }
-  }
-  return out;
-}
-
-String _fmtDateInput(DateTime dt) {
-  final l = dt.toLocal();
-  String two(int n) => n.toString().padLeft(2, '0');
-  return '${l.year}-${two(l.month)}-${two(l.day)} ${two(l.hour)}:${two(l.minute)}';
-}
+import 'product_form.dart';
+import 'product_helpers.dart';
+import 'product_preview.dart';
 
 Future<void> _openProductForm(
   BuildContext context, {
@@ -74,7 +18,7 @@ Future<void> _openProductForm(
   await showChzDialog<void>(
     context,
     title: existing == null ? '➕ إضافة منتج' : '✏️ تعديل المنتج',
-    maxWidth: 640,
+    maxWidth: 780,
     child: ProductForm(
       existing: existing,
       rates: c.rates,
@@ -82,6 +26,16 @@ Future<void> _openProductForm(
       myCat: c.myCat,
       categoryNames: c.categoryNames,
     ),
+  );
+}
+
+void _openPreview(BuildContext context, ProductRecord p) {
+  final c = CatScope.read(context);
+  showProductPreviewDialog(
+    context,
+    data: p.data,
+    rates: c.rates,
+    categoryLabel: c.catNameOf(p.category),
   );
 }
 
@@ -220,6 +174,7 @@ class _ProductsViewState extends State<ProductsView> {
               for (final p in list)
                 _ProductCard(
                   product: p,
+                  onPreview: () => _openPreview(context, p),
                   onEdit: () => _openProductForm(context, existing: p),
                   onDelete: () => _delete(c, p),
                   onToggle: () => _toggle(c, p),
@@ -234,12 +189,14 @@ class _ProductsViewState extends State<ProductsView> {
 class _ProductCard extends StatelessWidget {
   const _ProductCard({
     required this.product,
+    required this.onPreview,
     required this.onEdit,
     required this.onDelete,
     required this.onToggle,
   });
 
   final ProductRecord product;
+  final VoidCallback onPreview;
   final VoidCallback onEdit;
   final VoidCallback onDelete;
   final VoidCallback onToggle;
@@ -251,28 +208,168 @@ class _ProductCard extends StatelessWidget {
     final d = p.data;
     final active = d['active'] != false;
     final priceYer = adminProductYer(d, c.rates);
+    final oldYer = productOldPriceYer(d, c.rates);
+    final discount = productDiscountPercent(d, c.rates);
+    final flashActive = productIsFlashActive(d);
+    final flashYer = productFlashPriceYer(d, c.rates);
+    final colors = productColors(d);
+    final images = normalizeProductImages(d);
+    final stockVal = asDouble(d['stock']);
     final stockTxt = asString(d['stock']).trim();
     final status = p.status;
-    final brand = p.brand;
+    final brand = p.brand.trim();
+    final subcat = asString(d['subcat']).trim();
+    final sku = asString(d['sku']).trim();
+    final saleType = asString(d['saleType']).trim();
+    final hasDiscount = oldYer > priceYer && discount != null;
+
+    final meta = <String>[
+      if (brand.isNotEmpty) brand,
+      c.catNameOf(p.category),
+      if (subcat.isNotEmpty) subcat,
+    ].join(' · ');
+
     return ChzCard(
       padding: EdgeInsets.zero,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          // ── الصورة مع الشارات ──
           ClipRRect(
             borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
             child: AspectRatio(
               aspectRatio: 16 / 10,
-              child: ChzImage(
-                url: p.mainImage,
-                width: double.infinity,
-                height: double.infinity,
-                radius: 0,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  GestureDetector(
+                    onTap: onPreview,
+                    child: ChzImage(
+                      url: p.mainImage,
+                      width: double.infinity,
+                      height: double.infinity,
+                      radius: 0,
+                    ),
+                  ),
+                  // تدرّج سفلي لتحسين قراءة الشارات
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    height: 46,
+                    child: IgnorePointer(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [
+                              Colors.transparent,
+                              Colors.black.withValues(alpha: 0.55),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  // شارات علوية
+                  Positioned(
+                    top: 8,
+                    right: 8,
+                    child: Wrap(
+                      spacing: 5,
+                      runSpacing: 5,
+                      children: [
+                        if (!active)
+                          _tag(
+                            '🚫 مخفي',
+                            const Color(0xCC7F1D1D),
+                          ),
+                        if (discount != null && hasDiscount)
+                          _tag(
+                            'خصم $discount%',
+                            const Color(0xFFDB2777),
+                          ),
+                        if (flashActive)
+                          _tag('⚡ عرض سريع', const Color(0xFFD97706)),
+                        if (moreTruthy(d['featured']))
+                          _tag('⭐ مميز', const Color(0xFF7C3AED)),
+                        if (moreTruthy(d['freeShip']))
+                          _tag('🚚 شحن مجاني', const Color(0xFF059669)),
+                      ],
+                    ),
+                  ),
+                  // الصورة الرئيسية + العدد
+                  if (images.length > 1)
+                    Positioned(
+                      top: 8,
+                      left: 8,
+                      child: _tag(
+                        '🖼 ${images.length}',
+                        Colors.black.withValues(alpha: 0.55),
+                      ),
+                    ),
+                  // نقاط الألوان
+                  if (colors.isNotEmpty)
+                    Positioned(
+                      left: 10,
+                      bottom: 8,
+                      child: Row(
+                        children: [
+                          for (final col in colors.take(6))
+                            Tooltip(
+                              message: col.name.isEmpty ? col.hex : col.name,
+                              child: Container(
+                                width: 15,
+                                height: 15,
+                                margin: const EdgeInsets.only(right: 4),
+                                decoration: BoxDecoration(
+                                  color: colorFromHex(col.hex),
+                                  shape: BoxShape.circle,
+                                  border: Border.all(
+                                    color: Colors.white.withValues(alpha: 0.9),
+                                    width: 1.4,
+                                  ),
+                                  boxShadow: const [
+                                    BoxShadow(
+                                      color: Colors.black38,
+                                      blurRadius: 3,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  // زر معاينة سريع
+                  Positioned(
+                    right: 8,
+                    bottom: 8,
+                    child: Material(
+                      color: Colors.black.withValues(alpha: 0.5),
+                      shape: const CircleBorder(),
+                      clipBehavior: Clip.antiAlias,
+                      child: InkWell(
+                        onTap: onPreview,
+                        child: const Padding(
+                          padding: EdgeInsets.all(6),
+                          child: Icon(
+                            Icons.visibility_rounded,
+                            size: 16,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
+          // ── المحتوى ──
           Padding(
-            padding: const EdgeInsets.all(12),
+            padding: const EdgeInsets.fromLTRB(12, 11, 12, 12),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -290,12 +387,7 @@ class _ProductCard extends StatelessWidget {
                 ),
                 const SizedBox(height: 3),
                 Text(
-                  [
-                    if (brand.isNotEmpty) brand,
-                    c.catNameOf(p.category),
-                    if (asString(d['subcat']).trim().isNotEmpty)
-                      asString(d['subcat']).trim(),
-                  ].join(' · '),
+                  meta,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
@@ -304,28 +396,124 @@ class _ProductCard extends StatelessWidget {
                     color: ChzColors.violet,
                   ),
                 ),
+                if (sku.isNotEmpty) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    'SKU: $sku',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textDirection: TextDirection.ltr,
+                    style: const TextStyle(
+                      fontFamily: 'Tajawal',
+                      fontSize: 9.5,
+                      color: Color(0xFF8B7BAA),
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 9),
+                // السعر
+                if (flashActive && flashYer > 0) ...[
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Text(
+                        formatMoney(flashYer),
+                        style: const TextStyle(
+                          fontFamily: 'Tajawal',
+                          fontSize: 17,
+                          fontWeight: FontWeight.w900,
+                          color: ChzColors.amberLight,
+                          height: 1.15,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 2),
+                        child: Text(
+                          'عرض سريع',
+                          style: TextStyle(
+                            fontFamily: 'Tajawal',
+                            fontSize: 10,
+                            fontWeight: FontWeight.w800,
+                            color: ChzColors.amberLight.withValues(alpha: 0.85),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    'الأصلي: ${formatMoney(priceYer)}',
+                    style: const TextStyle(
+                      fontFamily: 'Tajawal',
+                      fontSize: 10.5,
+                      color: Color(0xFF9C8FC0),
+                    ),
+                  ),
+                ] else
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Text(
+                        formatMoney(priceYer),
+                        style: const TextStyle(
+                          fontFamily: 'Tajawal',
+                          fontSize: 17,
+                          fontWeight: FontWeight.w900,
+                          color: ChzColors.greenLight,
+                          height: 1.15,
+                        ),
+                      ),
+                      if (hasDiscount) ...[
+                        const SizedBox(width: 7),
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 2),
+                          child: Text(
+                            formatMoney(oldYer),
+                            style: const TextStyle(
+                              fontFamily: 'Tajawal',
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w600,
+                              color: Color(0xFF8B7BAA),
+                              decoration: TextDecoration.lineThrough,
+                              decorationColor: Color(0xFF8B7BAA),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
                 const SizedBox(height: 8),
                 Wrap(
-                  spacing: 6,
+                  spacing: 5,
                   runSpacing: 5,
-                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    ToneBadge(
-                      label: '${formatInt(priceYer)} ر.ي',
-                      tone: 'blue',
-                      fontSize: 11,
-                    ),
                     ToneBadge(
                       label: active ? '✅ منشور' : '🚫 مخفي',
                       tone: active ? 'green' : 'red',
+                      fontSize: 9.5,
                     ),
-                    if (stockTxt.isNotEmpty)
-                      ToneBadge(
-                        label: 'المخزون: $stockTxt',
-                        tone: 'amber',
+                    ToneBadge(
+                      label: stockVal > 0
+                          ? 'المخزون: ${stockTxt.isEmpty ? formatInt(stockVal) : stockTxt}'
+                          : 'نفد المخزون',
+                      tone: stockVal > 0 ? 'amber' : 'red',
+                      fontSize: 9.5,
+                    ),
+                    if (saleType == 'box_only')
+                      const ToneBadge(
+                        label: '📦 كرتون فقط',
+                        tone: 'violet',
+                        fontSize: 9.5,
+                      )
+                    else if (saleType == 'box_and_piece')
+                      const ToneBadge(
+                        label: '📦 كرتون أو قطعة',
+                        tone: 'violet',
+                        fontSize: 9.5,
                       ),
                     if (status.isNotEmpty && status != 'live')
-                      ToneBadge(label: status, tone: 'violet'),
+                      ToneBadge(label: status, tone: 'violet', fontSize: 9.5),
                   ],
                 ),
                 const SizedBox(height: 10),
@@ -338,30 +526,42 @@ class _ProductCard extends StatelessWidget {
                         padding: const EdgeInsets.symmetric(vertical: 9),
                         elevated: false,
                         gradient: const LinearGradient(
-                          colors: [Color(0xFF251A4A), Color(0xFF1A1230)],
+                          colors: [Color(0xFF3B2A6B), Color(0xFF251A4A)],
                         ),
                         onPressed: onEdit,
                       ),
                     ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: GradientButton(
-                        label: active ? '🚫 إخفاء' : '✅ نشر',
-                        fontSize: 11.5,
-                        padding: const EdgeInsets.symmetric(vertical: 9),
-                        elevated: false,
-                        gradient: active
-                            ? const LinearGradient(
-                                colors: [Color(0xFF92400E), Color(0xFF78350F)],
-                              )
-                            : ChzColors.greenGradient,
-                        onPressed: onToggle,
-                      ),
+                    const SizedBox(width: 5),
+                    ChzIconButton(
+                      icon: Icons.visibility_rounded,
+                      tooltip: 'معاينة كالعميل',
+                      size: 34,
+                      iconSize: 16,
+                      onTap: onPreview,
                     ),
-                    const SizedBox(width: 6),
+                    const SizedBox(width: 5),
+                    ChzIconButton(
+                      icon: active
+                          ? Icons.visibility_off_rounded
+                          : Icons.public_rounded,
+                      tooltip: active ? 'إخفاء المنتج' : 'نشر المنتج',
+                      size: 34,
+                      iconSize: 16,
+                      color: active ? ChzColors.amberLight : ChzColors.greenLight,
+                      background: active
+                          ? const Color(0x33F59E0B)
+                          : const Color(0x3322C55E),
+                      borderColor: active
+                          ? const Color(0x55F59E0B)
+                          : const Color(0x5522C55E),
+                      onTap: onToggle,
+                    ),
+                    const SizedBox(width: 5),
                     ChzIconButton(
                       icon: Icons.delete_outline_rounded,
                       tooltip: 'حذف المنتج',
+                      size: 34,
+                      iconSize: 16,
                       color: ChzColors.redLight,
                       background: const Color(0x26EF4444),
                       borderColor: const Color(0x55EF4444),
@@ -373,6 +573,29 @@ class _ProductCard extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _tag(String label, Color bg) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(7),
+        boxShadow: const [
+          BoxShadow(color: Colors.black26, blurRadius: 4, offset: Offset(0, 1)),
+        ],
+      ),
+      child: Text(
+        label,
+        style: const TextStyle(
+          fontFamily: 'Tajawal',
+          fontSize: 9,
+          fontWeight: FontWeight.w900,
+          color: Colors.white,
+          height: 1.2,
+        ),
       ),
     );
   }
@@ -418,929 +641,6 @@ class AddProductView extends StatelessWidget {
             categoryNames: c.categoryNames,
             onSaved: onAdded,
           ),
-        ),
-      ],
-    );
-  }
-}
-
-class ProductForm extends StatefulWidget {
-  const ProductForm({
-    super.key,
-    this.existing,
-    required this.rates,
-    required this.suppliers,
-    required this.myCat,
-    this.categoryNames = const <String, String>{},
-    this.onSaved,
-  });
-
-  final ProductRecord? existing;
-  final ExchangeRates rates;
-  final List<Map<String, dynamic>> suppliers;
-  final String myCat;
-  final Map<String, String> categoryNames;
-  final VoidCallback? onSaved;
-
-  @override
-  State<ProductForm> createState() => _ProductFormState();
-}
-
-class _ProductFormState extends State<ProductForm> {
-  late final TextEditingController _name;
-  late final TextEditingController _brand;
-  late final TextEditingController _sku;
-  late final TextEditingController _desc;
-  late final TextEditingController _price;
-  late final TextEditingController _oldPrice;
-  late final TextEditingController _cost;
-  late final TextEditingController _stock;
-  late final TextEditingController _threshold;
-  late final TextEditingController _newColorName;
-  late final TextEditingController _newColorHex;
-  late final TextEditingController _newImage;
-  late final TextEditingController _flashPrice;
-  late final TextEditingController _flashStock;
-  late final TextEditingController _flashEndsAt;
-  late final TextEditingController _kidSizes;
-  late final TextEditingController _subcat;
-
-  bool _flashEnabled = false;
-  bool _freeShip = false;
-  bool _featured = false;
-  bool _active = true;
-  String _currency = 'YER';
-  String _supplierKey = 'none';
-  late List<Map<String, dynamic>> _suppliers;
-  List<String> _sizes = [];
-  final Map<String, TextEditingController> _sizeStock = {};
-  List<Map<String, String>> _colors = [];
-  List<String> _images = [];
-  bool _busy = false;
-
-  String get _writeCategory {
-    final existingCat = widget.existing == null
-        ? ''
-        : asString(widget.existing!.data['category']).trim();
-    if (existingCat.isNotEmpty && sameCatGroup(existingCat, widget.myCat)) {
-      return existingCat;
-    }
-    return preferredWriteCategory(widget.myCat);
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    final p = widget.existing;
-    final d = p?.data ?? const <String, dynamic>{};
-    _name = TextEditingController(text: p == null ? '' : moreText(d['name']).trim());
-    _brand = TextEditingController(text: p == null ? '' : normName(d['brand']));
-    _sku = TextEditingController(text: p == null ? '' : moreText(d['sku']).trim());
-    final desc = p == null ? '' : moreText(d['description'] ?? d['desc']).trim();
-    _desc = TextEditingController(text: desc);
-    _price = TextEditingController(
-      text: p == null || d['price'] == null ? '' : moreText(d['price']),
-    );
-    final oldVal = d['oldPrice'] ?? d['compareAtPrice'];
-    _oldPrice = TextEditingController(text: p == null || oldVal == null ? '' : moreText(oldVal));
-    final costVal = d['cost'] ?? d['costPrice'];
-    _cost = TextEditingController(text: p == null || costVal == null ? '' : moreText(costVal));
-    final stockVal = d['stock'] ?? d['flashStock'];
-    _stock = TextEditingController(text: p == null || stockVal == null ? '' : moreText(stockVal));
-    final th = d['lowStockThreshold'];
-    _threshold = TextEditingController(text: moreText(th).trim().isEmpty ? '5' : moreText(th));
-    _newColorName = TextEditingController();
-    _newColorHex = TextEditingController(text: '#a855f7');
-    _newImage = TextEditingController();
-
-    _flashEnabled = moreTruthy(d['flashEnabled']);
-    _flashPrice = TextEditingController(
-      text: p == null || d['flashPrice'] == null ? '' : moreText(d['flashPrice']),
-    );
-    _flashStock = TextEditingController(
-      text: p == null || d['flashStock'] == null ? '' : moreText(d['flashStock']),
-    );
-    var feText = '';
-    final fe = d['flashEndsAt'];
-    if (fe is Timestamp) {
-      feText = _fmtDateInput(fe.toDate());
-    } else if (fe is String) {
-      final parsed = DateTime.tryParse(fe);
-      feText = parsed != null ? _fmtDateInput(parsed) : fe;
-    } else if (fe is Map) {
-      final sec = fe['seconds'] ?? fe['_seconds'];
-      if (sec is num) {
-        feText =
-            _fmtDateInput(DateTime.fromMillisecondsSinceEpoch(sec.toInt() * 1000));
-      }
-    }
-    _flashEndsAt = TextEditingController(text: feText);
-    _freeShip = moreTruthy(d['freeShip']);
-    _featured = moreTruthy(d['featured']);
-    _active = p == null ? true : d['active'] != false;
-
-    final ks = <String>[];
-    if (d['kidSizes'] is List) {
-      for (final x in asList(d['kidSizes'])) {
-        final s = moreText(x).trim();
-        if (s.isNotEmpty) ks.add(s);
-      }
-    }
-    _kidSizes = TextEditingController(text: ks.join(', '));
-    _subcat = TextEditingController(text: moreText(d['subcat']).trim());
-
-    var cur = p == null
-        ? 'YER'
-        : (moreText(d['currency']).trim().isEmpty
-            ? (d['priceYER'] != null ? 'YER' : 'SAR')
-            : moreText(d['currency']));
-    cur = cur.toUpperCase();
-    _currency = const ['YER', 'SAR', 'USD'].contains(cur) ? cur : 'YER';
-
-    _images = p == null ? <String>[] : normalizeProductImages(d);
-    _colors = p == null ? <Map<String, String>>[] : _normalizeColors(d);
-
-    if (p != null && d['sizes'] is List) {
-      for (final s in asList(d['sizes'])) {
-        final v = moreText(s).trim();
-        if (v.isNotEmpty && !_sizes.contains(v)) _sizes.add(v);
-      }
-    }
-    final ss = d['sizeStock'];
-    if (ss is Map) {
-      ss.forEach((k, v) {
-        final key = k.toString();
-        _sizeStock[key] = TextEditingController(
-          text: moreText(v).trim().isEmpty ? '0' : moreText(v),
-        );
-      });
-    }
-    for (final s in _sizes) {
-      _sizeStock.putIfAbsent(s, () => TextEditingController(text: '0'));
-    }
-
-    _suppliers = widget.suppliers.map((e) => Map<String, dynamic>.from(e)).toList();
-    _initSupplierSelection(p);
-  }
-
-  void _initSupplierSelection(ProductRecord? p) {
-    if (p == null) {
-      _supplierKey = 'none';
-      return;
-    }
-    final d = p.data;
-    final selPhone = asString(d['supplierPhone']).trim();
-    final exId =
-        asString(d['supplier'] is String ? d['supplier'] : d['supplierId']).trim();
-    final exName = asString(d['supplierName']).trim().isNotEmpty
-        ? asString(d['supplierName']).trim()
-        : normName(d['supplier']).trim();
-    final exPhone = selPhone;
-    final exCat = asString(d['supplierCategory']).trim();
-    var found = -1;
-    for (var i = 0; i < _suppliers.length; i++) {
-      final s = _suppliers[i];
-      final sid = asString(s['id']).trim();
-      final sname = asString(s['name']).trim();
-      final sphone = asString(s['phone']).trim();
-      final match = (selPhone.isNotEmpty && sphone.isNotEmpty && sphone == selPhone) ||
-          (exId.isNotEmpty && sid == exId) ||
-          (exPhone.isNotEmpty && sphone.isNotEmpty && sphone == exPhone) ||
-          (exName.isNotEmpty && sname == exName);
-      if (match) {
-        found = i;
-        break;
-      }
-    }
-    if (found < 0 && exName.isNotEmpty) {
-      _suppliers.add({
-        'id': exId.isNotEmpty ? exId : (exPhone.isNotEmpty ? exPhone : exName),
-        'name': exName,
-        'phone': exPhone,
-        'category': exCat,
-      });
-      found = _suppliers.length - 1;
-    }
-    _supplierKey = found >= 0 ? 's$found' : 'none';
-  }
-
-  @override
-  void dispose() {
-    _name.dispose();
-    _brand.dispose();
-    _sku.dispose();
-    _desc.dispose();
-    _price.dispose();
-    _oldPrice.dispose();
-    _cost.dispose();
-    _stock.dispose();
-    _threshold.dispose();
-    _newColorName.dispose();
-    _newColorHex.dispose();
-    _newImage.dispose();
-    _flashPrice.dispose();
-    _flashStock.dispose();
-    _flashEndsAt.dispose();
-    _kidSizes.dispose();
-    _subcat.dispose();
-    for (final ctrl in _sizeStock.values) {
-      ctrl.dispose();
-    }
-    super.dispose();
-  }
-
-  void _toggleSize(String s) {
-    setState(() {
-      if (_sizes.contains(s)) {
-        _sizes.remove(s);
-      } else {
-        _sizes.add(s);
-        _sizeStock.putIfAbsent(s, () => TextEditingController(text: '0'));
-      }
-    });
-  }
-
-  void _addColor() {
-    final name = _newColorName.text.trim();
-    if (name.isEmpty) {
-      showChzSnack(context, '❌ أدخل اسم اللون', error: true);
-      return;
-    }
-    final hex = _newColorHex.text.trim();
-    setState(() {
-      _colors.add({'name': name, 'hex': hex.isEmpty ? '#000000' : hex});
-      _newColorName.clear();
-    });
-  }
-
-  void _addImage() {
-    final url = _newImage.text.trim();
-    if (url.isEmpty) return;
-    setState(() {
-      if (!_images.contains(url)) _images.add(url);
-      _newImage.clear();
-    });
-  }
-
-  Future<void> _save() async {
-    if (_busy) return;
-    final name = _name.text.trim();
-    final price = moreNum(_price.text);
-    if (name.isEmpty || price <= 0) {
-      showChzSnack(context, '❌ أدخل الاسم والسعر', error: true);
-      return;
-    }
-    if (_images.isEmpty) {
-      showChzSnack(context, '❌ أضف صورة واحدة على الأقل', error: true);
-      return;
-    }
-    final oldPrice = moreNum(_oldPrice.text);
-    final cost = moreNum(_cost.text);
-    final stock = moreNum(_stock.text);
-    final threshold = moreNum(_threshold.text) == 0 ? 5.0 : moreNum(_threshold.text);
-    final flashPrice = moreNum(_flashPrice.text);
-    final flashStockTxt = _flashStock.text.trim();
-    final flashStock = flashStockTxt.isEmpty ? null : moreNum(flashStockTxt).round();
-    Timestamp? flashEndsAt;
-    if (_flashEnabled) {
-      if (flashPrice <= 0) {
-        showChzSnack(context, '❌ أدخل سعر العرض السريع (Flash) أكبر من صفر', error: true);
-        return;
-      }
-      final feRaw = _flashEndsAt.text.trim();
-      if (feRaw.isNotEmpty) {
-        final dt = DateTime.tryParse(feRaw.replaceAll('/', '-'));
-        if (dt == null) {
-          showChzSnack(
-            context,
-            '❌ صيغة وقت الانتهاء غير صحيحة (مثال: 2026-12-31 23:59)',
-            error: true,
-          );
-          return;
-        }
-        flashEndsAt = Timestamp.fromDate(dt);
-      }
-    }
-    final kidSizes = _kidSizes.text
-        .split(RegExp(r'[,\n]'))
-        .map((e) => e.trim())
-        .where((e) => e.isNotEmpty)
-        .toList();
-    final currency = const ['YER', 'SAR', 'USD'].contains(_currency) ? _currency : 'YER';
-    final rates = widget.rates;
-    final priceYer = currency == 'SAR'
-        ? price * rates.sar
-        : (currency == 'USD' ? price * rates.usd : price);
-    final oldPriceYer = oldPrice > 0
-        ? (currency == 'SAR'
-            ? oldPrice * rates.sar
-            : (currency == 'USD' ? oldPrice * rates.usd : oldPrice))
-        : 0.0;
-
-    Map<String, dynamic>? sup;
-    if (_supplierKey.startsWith('s')) {
-      final idx = int.tryParse(_supplierKey.substring(1)) ?? -1;
-      if (idx >= 0 && idx < _suppliers.length) sup = _suppliers[idx];
-    }
-    final supId = sup == null
-        ? null
-        : (asString(sup['id']).trim().isNotEmpty
-            ? asString(sup['id']).trim()
-            : (asString(sup['phone']).trim().isNotEmpty
-                ? asString(sup['phone']).trim()
-                : asString(sup['name']).trim()));
-
-    final sizeStockOut = <String, dynamic>{};
-    for (final s in _sizes) {
-      sizeStockOut[s] = moreNum(_sizeStock[s]?.text).round();
-    }
-
-    final c = CatScope.read(context);
-    final actor = c.me;
-    final desc = _desc.text.trim();
-    final category = _writeCategory;
-    final data = <String, dynamic>{
-      'name': name,
-      'sizes': _sizes,
-      'sizeStock': sizeStockOut,
-      'colors': _colors,
-      'lowStockThreshold': threshold.round(),
-      'supplier': supId,
-      'supplierId': supId,
-      'supplierName': sup == null ? null : asString(sup['name']).trim(),
-      'supplierPhone': sup == null ? null : asString(sup['phone']).trim(),
-      'brand': _brand.text.trim(),
-      'sku': _sku.text.trim(),
-      'description': desc,
-      'desc': desc,
-      'price': price,
-      'oldPrice': oldPrice,
-      'cost': cost,
-      'costPrice': cost,
-      'stock': stock,
-      'flashEnabled': _flashEnabled,
-      'flashPrice': _flashEnabled && flashPrice > 0 ? flashPrice : 0,
-      'flashStock': _flashEnabled ? flashStock : null,
-      'flashEndsAt': _flashEnabled ? flashEndsAt : null,
-      'freeShip': _freeShip,
-      'featured': _featured,
-      'active': _active,
-      'isActive': _active,
-      'kidSizes': kidSizes,
-      'subcat': _subcat.text.trim().isEmpty ? null : _subcat.text.trim(),
-      'currency': currency,
-      'category': category,
-      'categories': <String>[category],
-      'images': _images,
-      'img': _images.first,
-      'priceYER': priceYer.round(),
-      'priceSAR': currency == 'SAR'
-          ? price
-          : (rates.sar > 0 ? priceYer / rates.sar : 0.0),
-      'priceUSD': currency == 'USD'
-          ? price
-          : (rates.usd > 0 ? priceYer / rates.usd : 0.0),
-      'oldPriceYER': oldPriceYer.round(),
-      'updatedAt': FieldValue.serverTimestamp(),
-      'updatedBy': actor?.uid ?? '',
-    };
-
-    final existing = widget.existing;
-    if (existing == null) {
-      data['status'] = 'live';
-      data['createdAt'] = FieldValue.serverTimestamp();
-      data['createdBy'] = actor?.uid ?? '';
-    } else {
-      final prev = existing.data;
-      for (final k in const ['available', 'soldOut', 'subcats']) {
-        if (prev.containsKey(k)) data[k] = prev[k];
-      }
-    }
-
-    setState(() => _busy = true);
-    final err = await c.saveProduct(id: existing?.id, data: data);
-    if (!mounted) return;
-    setState(() => _busy = false);
-    if (err != null) {
-      showChzSnack(context, '❌ $err', error: true);
-      return;
-    }
-    showChzSnack(context, existing == null ? '✅ تمت إضافة المنتج' : '✅ تم حفظ التعديلات');
-    if (widget.onSaved != null) {
-      widget.onSaved!();
-    } else {
-      Navigator.of(context).pop();
-    }
-  }
-
-  Widget _boolRow(String label, bool value, ValueChanged<bool> onChanged) {
-    return Row(
-      children: [
-        Expanded(
-          child: Text(
-            label,
-            style: const TextStyle(
-              fontFamily: 'Tajawal',
-              fontSize: 11.5,
-              fontWeight: FontWeight.w700,
-              color: Colors.white,
-            ),
-          ),
-        ),
-        Switch(
-          value: value,
-          activeColor: ChzColors.purple,
-          onChanged: onChanged,
-        ),
-      ],
-    );
-  }
-
-  Widget _sectionTitle(String text) {
-    return Padding(
-      padding: const EdgeInsets.only(top: 10, bottom: 8),
-      child: Text(
-        text,
-        style: const TextStyle(
-          fontFamily: 'Tajawal',
-          fontSize: 12.5,
-          fontWeight: FontWeight.w900,
-          color: ChzColors.violet,
-        ),
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final existing = widget.existing;
-    final category = _writeCategory;
-    final catLabel = catDisplayName(category, widget.categoryNames);
-    final supplierItems = <DropdownMenuItem<String>>[
-      const DropdownMenuItem(value: 'none', child: Text('— بدون مورد —')),
-      for (var i = 0; i < _suppliers.length; i++)
-        DropdownMenuItem(
-          value: 's$i',
-          child: Text(
-            '${moreText(_suppliers[i]['name'])}${moreText(_suppliers[i]['phone']).trim().isEmpty ? '' : ' — ${moreText(_suppliers[i]['phone'])}'}',
-            overflow: TextOverflow.ellipsis,
-          ),
-        ),
-    ];
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _sectionTitle('📝 المعلومات'),
-        MoreInput(controller: _name, hint: 'اسم المنتج *'),
-        const SizedBox(height: 8),
-        Row(
-          children: [
-            Expanded(child: MoreInput(controller: _brand, hint: 'الماركة')),
-            const SizedBox(width: 8),
-            Expanded(child: MoreInput(controller: _sku, hint: 'SKU')),
-          ],
-        ),
-        const SizedBox(height: 8),
-        MoreInput(controller: _desc, hint: 'الوصف', maxLines: 3),
-        _sectionTitle('💰 التسعير والمخزون'),
-        const MoreFieldLabel('💱 عملة سعر المنتج (يُحوّل تلقائياً بسعر الصرف)'),
-        MoreDropdown<String>(
-          value: _currency,
-          items: const [
-            DropdownMenuItem(
-              value: 'YER',
-              child: Text('🇾🇪 ريال يمني (YER) — السعر نهائي'),
-            ),
-            DropdownMenuItem(
-              value: 'SAR',
-              child: Text('🇸🇦 ريال سعودي (SAR) — يُحوّل بسعر الصرف'),
-            ),
-            DropdownMenuItem(
-              value: 'USD',
-              child: Text('🇺🇸 دولار (USD) — يُحوّل بسعر الصرف'),
-            ),
-          ],
-          onChanged: (v) => setState(() => _currency = v ?? 'YER'),
-        ),
-        const SizedBox(height: 8),
-        Row(
-          children: [
-            Expanded(
-              child: MoreInput(
-                controller: _price,
-                hint: 'السعر *',
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: MoreInput(
-                controller: _oldPrice,
-                hint: 'السعر قبل الخصم',
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        Row(
-          children: [
-            Expanded(
-              child: MoreInput(
-                controller: _cost,
-                hint: 'سعر التكلفة',
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: MoreInput(
-                controller: _stock,
-                hint: 'المخزون',
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              ),
-            ),
-          ],
-        ),
-        _sectionTitle('📂 القسم (مثبّت على قسمك)'),
-        Container(
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(
-            color: const Color(0x660A0825),
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: ChzColors.border),
-          ),
-          child: Row(
-            children: [
-              const Icon(Icons.lock_rounded, color: ChzColors.violet, size: 19),
-              const SizedBox(width: 9),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      catLabel.isEmpty ? category : catLabel,
-                      style: const TextStyle(
-                        fontFamily: 'Tajawal',
-                        fontSize: 13,
-                        fontWeight: FontWeight.w800,
-                        color: Colors.white,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      'القسم ($category) يُضبط تلقائياً حسب قسم مدير القسم ولا يمكن تغييره.',
-                      style: const TextStyle(
-                        fontFamily: 'Tajawal',
-                        fontSize: 11,
-                        color: ChzColors.violet,
-                        height: 1.45,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 8),
-        MoreInput(
-          controller: _subcat,
-          hint: 'القسم الفرعي (اختياري)',
-          note: 'مفتاح القسم الفرعي من config/categories، مثل: phones أو men_fashion',
-          textDirection: TextDirection.ltr,
-        ),
-        _sectionTitle('📏 المقاسات'),
-        Wrap(
-          spacing: 6,
-          runSpacing: 6,
-          children: [
-            for (final s in kAllSizes)
-              MoreSelectChip(
-                label: s,
-                selected: _sizes.contains(s),
-                onTap: () => _toggleSize(s),
-              ),
-          ],
-        ),
-        if (_sizes.isNotEmpty) ...[
-          const SizedBox(height: 10),
-          const Text(
-            'مخزون كل مقاس:',
-            style: TextStyle(
-              fontFamily: 'Tajawal',
-              fontSize: 11,
-              color: ChzColors.violet,
-            ),
-          ),
-          const SizedBox(height: 6),
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: [
-              for (final s in _sizes)
-                SizedBox(
-                  width: 96,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Text(
-                        s,
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(
-                          fontFamily: 'Tajawal',
-                          fontSize: 11,
-                          fontWeight: FontWeight.w800,
-                          color: ChzColors.violet,
-                        ),
-                      ),
-                      const SizedBox(height: 3),
-                      TextField(
-                        controller: _sizeStock[s],
-                        keyboardType: TextInputType.number,
-                        textAlign: TextAlign.center,
-                        style: chzInputStyle.copyWith(fontSize: 12),
-                        decoration: chzInput(hint: '0'),
-                      ),
-                    ],
-                  ),
-                ),
-            ],
-          ),
-        ],
-        const SizedBox(height: 8),
-        MoreInput(
-          controller: _kidSizes,
-          hint: 'مقاسات الأطفال (مفصولة بفاصلة)',
-          note: 'تظهر في شاشة المنتج مع اختيار المقاس — مثال: 2-3 سنوات, 4-5 سنوات, 6-7 سنوات',
-        ),
-        _sectionTitle('🎨 الألوان'),
-        if (_colors.isEmpty)
-          const Padding(
-            padding: EdgeInsets.only(bottom: 6),
-            child: Text(
-              'لا ألوان بعد',
-              style: TextStyle(
-                fontFamily: 'Tajawal',
-                fontSize: 11,
-                color: ChzColors.violet,
-              ),
-            ),
-          )
-        else
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: [
-                for (var i = 0; i < _colors.length; i++)
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: const Color(0x4D000000),
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: ChzColors.border),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Container(
-                          width: 16,
-                          height: 16,
-                          decoration: BoxDecoration(
-                            color: moreHexColor(
-                              _colors[i]['hex'] ?? '#000000',
-                              fallback: Colors.black,
-                            ),
-                            shape: BoxShape.circle,
-                            border: Border.all(color: Colors.white30, width: 1.5),
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        Text(
-                          _colors[i]['name'] ?? '',
-                          style: const TextStyle(
-                            fontFamily: 'Tajawal',
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            color: Colors.white,
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        InkWell(
-                          onTap: () => setState(() => _colors.removeAt(i)),
-                          child: const Icon(
-                            Icons.close_rounded,
-                            size: 14,
-                            color: ChzColors.redLight,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        Row(
-          children: [
-            Expanded(child: MoreInput(controller: _newColorName, hint: 'اسم اللون')),
-            const SizedBox(width: 6),
-            SizedBox(
-              width: 96,
-              child: MoreInput(controller: _newColorHex, hint: '#a855f7'),
-            ),
-            const SizedBox(width: 6),
-            GradientButton(
-              label: '+',
-              fontSize: 16,
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              onPressed: _addColor,
-            ),
-          ],
-        ),
-        _sectionTitle('🏪 المورد'),
-        MoreDropdown<String>(
-          value: _suppliers.any((s) => _supplierKey == 's${_suppliers.indexOf(s)}')
-              ? _supplierKey
-              : 'none',
-          items: supplierItems,
-          onChanged: (v) => setState(() => _supplierKey = v ?? 'none'),
-        ),
-        const SizedBox(height: 8),
-        MoreInput(
-          controller: _threshold,
-          hint: 'حد التنبيه للمخزون (افتراضي 5)',
-          keyboardType: TextInputType.number,
-        ),
-        _sectionTitle('⚡ العرض السريع (Flash Sale)'),
-        Row(
-          children: [
-            const Expanded(
-              child: Text(
-                'تفعيل العرض السريع',
-                style: TextStyle(
-                  fontFamily: 'Tajawal',
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w700,
-                  color: Colors.white,
-                ),
-              ),
-            ),
-            Switch(
-              value: _flashEnabled,
-              activeColor: ChzColors.purple,
-              onChanged: (v) => setState(() => _flashEnabled = v),
-            ),
-          ],
-        ),
-        if (_flashEnabled) ...[
-          const SizedBox(height: 6),
-          Row(
-            children: [
-              Expanded(
-                child: MoreInput(
-                  controller: _flashPrice,
-                  label: 'سعر العرض (بنفس عملة المنتج) *',
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: MoreInput(
-                  controller: _flashStock,
-                  label: 'كمية العرض (اختياري)',
-                  keyboardType: TextInputType.number,
-                  note: 'اتركها فارغة لعدم تحديد حد للكمية',
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          MoreInput(
-            controller: _flashEndsAt,
-            label: 'وقت الانتهاء (اختياري)',
-            hint: '2026-12-31 23:59',
-            textDirection: TextDirection.ltr,
-            note: 'إذا تجاوزه الوقت يختفي العرض السريع تلقائياً من التطبيق.',
-          ),
-        ],
-        const SizedBox(height: 8),
-        Row(
-          children: [
-            Expanded(
-              child: _boolRow('شحن مجاني', _freeShip, (v) => setState(() => _freeShip = v)),
-            ),
-            Expanded(
-              child: _boolRow('منتج مميز', _featured, (v) => setState(() => _featured = v)),
-            ),
-            Expanded(
-              child: _boolRow('منشور', _active, (v) => setState(() => _active = v)),
-            ),
-          ],
-        ),
-        _sectionTitle('🖼️ الصور'),
-        if (_images.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (var i = 0; i < _images.length; i++)
-                  SizedBox(
-                    width: 84,
-                    height: 84,
-                    child: Stack(
-                      children: [
-                        Positioned.fill(
-                          child: ChzImage(
-                            url: _images[i],
-                            width: 84,
-                            height: 84,
-                            radius: 10,
-                          ),
-                        ),
-                        Positioned(
-                          top: 4,
-                          left: 4,
-                          child: InkWell(
-                            onTap: () => setState(() => _images.removeAt(i)),
-                            child: Container(
-                              width: 22,
-                              height: 22,
-                              decoration: const BoxDecoration(
-                                color: ChzColors.red,
-                                shape: BoxShape.circle,
-                              ),
-                              child: const Icon(
-                                Icons.close_rounded,
-                                size: 14,
-                                color: Colors.white,
-                              ),
-                            ),
-                          ),
-                        ),
-                        if (i == 0)
-                          Positioned(
-                            bottom: 4,
-                            right: 4,
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 5,
-                                vertical: 1,
-                              ),
-                              decoration: BoxDecoration(
-                                color: const Color(0xCC0A0825),
-                                borderRadius: BorderRadius.circular(6),
-                              ),
-                              child: const Text(
-                                'رئيسية',
-                                style: TextStyle(
-                                  fontFamily: 'Tajawal',
-                                  fontSize: 9,
-                                  color: Colors.white,
-                                ),
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        Row(
-          children: [
-            Expanded(
-              child: MoreInput(
-                controller: _newImage,
-                hint: 'رابط الصورة (https://...)',
-                textDirection: TextDirection.ltr,
-              ),
-            ),
-            const SizedBox(width: 6),
-            GradientButton(
-              label: 'إضافة',
-              fontSize: 12,
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-              onPressed: _addImage,
-            ),
-          ],
-        ),
-        if (_busy)
-          const Padding(
-            padding: EdgeInsets.only(top: 10),
-            child: LinearProgressIndicator(minHeight: 2, color: ChzColors.violet),
-          ),
-        const SizedBox(height: 14),
-        GradientButton(
-          label: existing == null ? '💾 إضافة المنتج' : '💾 حفظ التعديلات',
-          gradient: ChzColors.greenGradient,
-          expand: true,
-          busy: _busy,
-          onPressed: _save,
         ),
       ],
     );

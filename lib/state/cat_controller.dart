@@ -1018,6 +1018,13 @@ class CatController extends ChangeNotifier {
     _notify();
   }
 
+  /// قراءة مستند من config (مثل ai / categories) بنفس صلاحيات التطبيق.
+  Future<Map<String, dynamic>> fetchConfig(String docName) async {
+    final service = _service;
+    if (service == null) return <String, dynamic>{};
+    return service.fetchConfig(docName);
+  }
+
   // ───────────────────────── products ─────────────────────────
 
   Future<String?> saveProduct({
