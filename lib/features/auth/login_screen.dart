@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../app/theme.dart';
+import '../../core/build_info.dart';
 import '../../state/cat_controller.dart';
 import '../../widgets/common.dart';
 
@@ -213,6 +214,16 @@ class _LoginScreenState extends State<LoginScreen> {
                         fontFamily: 'Tajawal',
                         fontSize: 11,
                         color: ChzColors.violet.withValues(alpha: 0.6),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'إصدار $kBuildTag',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontFamily: 'Tajawal',
+                        fontSize: 9,
+                        color: ChzColors.violet.withValues(alpha: 0.35),
                       ),
                     ),
                   ],

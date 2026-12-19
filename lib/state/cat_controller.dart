@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../core/diag.dart';
 import '../data/cat_cats.dart';
 import '../data/cat_messages.dart';
 import '../data/cat_service.dart';
@@ -63,6 +64,7 @@ class SupplierGroup {
 class CatController extends ChangeNotifier {
   CatService? _service;
   StreamSubscription<User?>? _authSub;
+  User? _sessionUser;
   StreamSubscription<List<OrderRecord>>? _ordersSub;
   StreamSubscription<List<ProductRecord>>? _productsSub;
   StreamSubscription<List<Map<String, dynamic>>>? _notifSub;
@@ -150,6 +152,7 @@ class CatController extends ChangeNotifier {
     status = CatStatus.booting;
     bootstrapError = null;
     _notify();
+    Diag.log('controller.start: begin');
     var ok = FirebaseBootstrap.ready;
     if (!ok) ok = await FirebaseBootstrap.init();
     if (_disposed) return;
@@ -157,14 +160,26 @@ class CatController extends ChangeNotifier {
       status = CatStatus.failure;
       dataError = FirebaseBootstrap.error ?? 'تعذر تهيئة Firebase';
       bootstrapError = dataError;
+      Diag.log('controller.start: bootstrap failure -> $dataError');
       _notify();
       return;
     }
     _service ??= CatService(FirebaseFirestore.instance, FirebaseAuth.instance);
+    Diag.log('controller.start: service ready, noEventChannels='
+        '${FirebaseBootstrap.noEventChannels}');
+    if (FirebaseBootstrap.noEventChannels) {
+      // ويندوز: لا نستمع لقناة auth-state الأصلية (تسبب انهياراً أصلياً).
+      // تبدأ الجلسة دائماً من شاشة الدخول، وبعد الدخول نشغّل المسار يدوياً.
+      status = CatStatus.signedOut;
+      _notify();
+      Diag.log('controller.start: signedOut (manual session mode)');
+      return;
+    }
     _authSub ??= FirebaseAuth.instance.authStateChanges().listen(
           _onAuthChanged,
           onError: (Object _) {},
         );
+    Diag.log('controller.start: listening to authStateChanges');
   }
 
   void _cancelLive() {
@@ -183,6 +198,7 @@ class CatController extends ChangeNotifier {
     final prevUid = me?.uid ?? '';
     final prevCat = myCat;
     final service = _service;
+    Diag.log('auth: changed seq=$seq user=${user?.uid ?? 'null'}');
     if (service == null) return;
 
     if (user == null) {
@@ -216,9 +232,15 @@ class CatController extends ChangeNotifier {
 
     late CatResolution resolution;
     try {
+      Diag.log('auth: resolveManager start');
       resolution = await service.resolveManager(user);
+      Diag.log('auth: resolveManager ok role=${resolution.role} '
+          'catManager=${resolution.isCatManager} '
+          'cat=${resolution.profile?.category ?? ''} '
+          'super=${resolution.profile?.isSuper ?? false}');
     } catch (e) {
       if (seq != _authSeq || _disposed) return;
+      Diag.log('auth: resolveManager FAILED $e');
       dataError = friendlyError(e);
       status = CatStatus.failure;
       _notify();
@@ -283,14 +305,20 @@ class CatController extends ChangeNotifier {
     _notify();
 
     try {
+      Diag.log('auth: loadAll start cat=$myCat');
       final bundle = await service.loadAll();
       if (seq != _authSeq || _disposed) return;
+      Diag.log('auth: loadAll ok orders=${bundle.orders.length} '
+          'products=${bundle.products.length} '
+          'failed=${bundle.failedQueries}');
       _applyBundle(bundle);
       status = CatStatus.ready;
       _notify();
+      Diag.log('auth: ready');
       _startLive();
     } catch (e) {
       if (seq != _authSeq || _disposed) return;
+      Diag.log('auth: loadAll FAILED $e');
       dataError = friendlyError(e);
       status = CatStatus.failure;
       _notify();
@@ -327,6 +355,7 @@ class CatController extends ChangeNotifier {
   void _startLive() {
     final service = _service;
     if (service == null) return;
+    Diag.log('live: start (polling=${FirebaseBootstrap.noEventChannels})');
     _ordersSub?.cancel();
     _ordersSub = service.watchOrders().listen(
       (list) {
@@ -334,7 +363,9 @@ class CatController extends ChangeNotifier {
         _setRawOrders(list);
         _notify();
       },
-      onError: (Object _) {},
+      onError: (Object e) {
+        Diag.log('live: orders error $e');
+      },
     );
     _productsSub?.cancel();
     _productsSub = service.watchProducts().listen(
@@ -343,7 +374,9 @@ class CatController extends ChangeNotifier {
         _setRawProducts(list);
         _notify();
       },
-      onError: (Object _) {},
+      onError: (Object e) {
+        Diag.log('live: products error $e');
+      },
     );
     _notifSub?.cancel();
     _notifSub = service.watchNotifications().listen(
@@ -353,7 +386,9 @@ class CatController extends ChangeNotifier {
             list.where((n) => isDeptNotification(n, myCat)).toList();
         _notify();
       },
-      onError: (Object _) {},
+      onError: (Object e) {
+        Diag.log('live: notifications error $e');
+      },
     );
   }
 
@@ -367,12 +402,23 @@ class CatController extends ChangeNotifier {
     try {
       final service = _service;
       if (service == null) return 'التطبيق غير جاهز بعد';
-      await service.signIn(email, password);
+      Diag.log('signIn: firebase call start');
+      final user = await service.signIn(email, password);
+      Diag.log('signIn: firebase ok uid=${user.uid}');
+      if (FirebaseBootstrap.noEventChannels) {
+        // لا توجد قناة auth-state على ويندوز، لذا نشغّل المسار يدوياً.
+        _sessionUser = user;
+        signingIn = false;
+        _notify();
+        await _onAuthChanged(user);
+      }
       return null;
     } on FirebaseAuthException catch (e) {
+      Diag.log('signIn: auth error ${e.code}');
       authError = mapAuthError(e);
       return authError;
     } catch (e) {
+      Diag.log('signIn: error $e');
       authError = friendlyError(e);
       return authError;
     } finally {
@@ -385,9 +431,15 @@ class CatController extends ChangeNotifier {
     _pendingAuthError = null;
     final service = _service;
     if (service == null) return;
+    Diag.log('signOut: start');
     try {
       await service.signOut();
     } catch (_) {}
+    _sessionUser = null;
+    if (FirebaseBootstrap.noEventChannels) {
+      await _onAuthChanged(null);
+    }
+    Diag.log('signOut: done');
   }
 
   Future<String?> sendPasswordReset(String email) async {
@@ -427,7 +479,9 @@ class CatController extends ChangeNotifier {
   }
 
   Future<String?> retry() async {
-    final user = FirebaseAuth.instance.currentUser;
+    final user = FirebaseBootstrap.noEventChannels
+        ? _sessionUser
+        : FirebaseAuth.instance.currentUser;
     if (user == null) {
       status = CatStatus.signedOut;
       _notify();

@@ -4,6 +4,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
 import 'cat_cats.dart';
+import 'firebase_bootstrap.dart';
 import 'models.dart';
 
 String friendlyError(Object e) {
@@ -165,11 +166,16 @@ class CatService {
 
   // ───────────────────────── auth ─────────────────────────
 
-  Future<void> signIn(String email, String password) async {
-    await auth.signInWithEmailAndPassword(
+  Future<User> signIn(String email, String password) async {
+    final cred = await auth.signInWithEmailAndPassword(
       email: email.trim(),
       password: password,
     );
+    final user = cred.user;
+    if (user == null) {
+      throw StateError('تعذر قراءة بيانات الحساب بعد تسجيل الدخول');
+    }
+    return user;
   }
 
   Future<void> signOut() async {
@@ -379,7 +385,64 @@ class CatService {
     return OrderRecord(id: snap.id, data: snap.data() ?? const <String, dynamic>{});
   }
 
+  // ───────────────────────── live data ─────────────────────────
+  //
+  // على ويندوز لا نستخدم `snapshots()` إطلاقاً: إضافة cloud_firestore ترسل
+  // أحداثها من خيط عامل (worker thread) وليس خيط المنصة، وهذا يسبب انهياراً
+  // أصلياً (native) لا يمكن التقاطه من Dart. البديل: قراءة دورية بـ get().
+
+  static const Duration pollInterval = Duration(seconds: 12);
+
+  Future<List<OrderRecord>> fetchOrdersOnce() async {
+    final snap = await db
+        .collection('orders')
+        .orderBy('createdAt', descending: true)
+        .limit(200)
+        .get();
+    return snap.docs
+        .map((d) => OrderRecord(id: d.id, data: d.data()))
+        .toList();
+  }
+
+  Future<List<ProductRecord>> fetchProductsOnce() async {
+    final snap = await db.collection('products').limit(1000).get();
+    return snap.docs
+        .map((d) => ProductRecord(id: d.id, data: d.data()))
+        .toList();
+  }
+
+  Future<List<Map<String, dynamic>>> fetchNotificationsOnce() async {
+    final snap = await db
+        .collection('notifications')
+        .orderBy('createdAt', descending: true)
+        .limit(200)
+        .get();
+    return snap.docs.map((d) {
+      final m = Map<String, dynamic>.from(d.data());
+      m['id'] = d.id;
+      return m;
+    }).toList();
+  }
+
+  Stream<List<T>> _poll<T>(Future<List<T>> Function() once) async* {
+    try {
+      yield await once();
+    } catch (_) {
+      // أول قراءة قد تفشل مؤقتاً — نكمل الاستقصاء بدل إسقاط الشاشة.
+    }
+    await for (final _ in Stream<void>.periodic(pollInterval)) {
+      try {
+        yield await once();
+      } catch (_) {
+        // تجاهل أخطاء القراءة المؤقتة أثناء الاستقصاء.
+      }
+    }
+  }
+
   Stream<List<OrderRecord>> watchOrders() {
+    if (FirebaseBootstrap.noEventChannels) {
+      return _poll<OrderRecord>(fetchOrdersOnce);
+    }
     return db
         .collection('orders')
         .orderBy('createdAt', descending: true)
@@ -391,12 +454,18 @@ class CatService {
   }
 
   Stream<List<ProductRecord>> watchProducts() {
+    if (FirebaseBootstrap.noEventChannels) {
+      return _poll<ProductRecord>(fetchProductsOnce);
+    }
     return db.collection('products').limit(1000).snapshots().map((snap) => snap.docs
         .map((d) => ProductRecord(id: d.id, data: d.data()))
         .toList());
   }
 
   Stream<List<Map<String, dynamic>>> watchNotifications() {
+    if (FirebaseBootstrap.noEventChannels) {
+      return _poll<Map<String, dynamic>>(fetchNotificationsOnce);
+    }
     return db
         .collection('notifications')
         .orderBy('createdAt', descending: true)

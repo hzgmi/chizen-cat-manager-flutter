@@ -2,6 +2,7 @@ import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
+import '../core/diag.dart';
 import '../features/auth/login_screen.dart';
 import '../features/shell/cat_shell.dart';
 import '../state/cat_controller.dart';
@@ -22,6 +23,7 @@ class _ChizenCatManagerAppState extends State<ChizenCatManagerApp> {
   void initState() {
     super.initState();
     _controller = CatController();
+    Diag.log('app: initState');
     _controller.start();
   }
 
