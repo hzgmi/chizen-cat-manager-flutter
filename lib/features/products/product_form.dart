@@ -563,9 +563,18 @@ class _ProductFormState extends State<ProductForm> {
 
   static List<String> _stringList(dynamic raw) {
     final out = <String>[];
-    for (final x in asList(raw)) {
-      final t = x == null ? '' : x.toString().trim();
+    void add(String t) {
       if (t.isNotEmpty && !out.contains(t)) out.add(t);
+    }
+
+    if (raw is List) {
+      for (final x in raw) {
+        add(x == null ? '' : x.toString().trim());
+      }
+    } else if (raw is String) {
+      for (final part in raw.split(RegExp(r'[,\n;]+'))) {
+        add(part.trim());
+      }
     }
     return out;
   }
@@ -1530,6 +1539,15 @@ class _ProductFormState extends State<ProductForm> {
       stock: moreNum(_stock.text),
       readyImages: _readyImages(),
     );
+    if (_flashEnabled) {
+      final raw = _flashEndsAt.text.trim();
+      if (raw.isNotEmpty) {
+        final dt = DateTime.tryParse(
+          raw.replaceAll('/', '-').replaceFirst(' ', 'T'),
+        );
+        if (dt != null) data['flashEndsAt'] = Timestamp.fromDate(dt);
+      }
+    }
     for (final k in const <String>[
       'updatedAt',
       'updatedBy',
