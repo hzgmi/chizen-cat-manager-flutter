@@ -58,12 +58,13 @@ Future<Uint8List> compressProductImage(
 Map<String, dynamic> _resizeEncodeWorker(Map<String, dynamic> args) {
   try {
     final raw = args['bytes'] as Uint8List;
-    var im = img.decodeImage(raw);
-    if (im == null) {
+    final decoded = img.decodeImage(raw);
+    if (decoded == null) {
       return <String, dynamic>{
         'error': 'صيغة الصورة غير مدعومة (استخدم JPG أو PNG أو WEBP)',
       };
     }
+    var im = decoded;
     try {
       if (im.exif.imageIfd.hasOrientation &&
           im.exif.imageIfd.orientation != 1) {

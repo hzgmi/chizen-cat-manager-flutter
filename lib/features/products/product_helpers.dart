@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 
 import '../../data/models.dart';
+import '../more/more_widgets.dart';
 
 /// ───────────────────────── مساعدات عرض المنتج (مشتركة) ─────────────────────────
 

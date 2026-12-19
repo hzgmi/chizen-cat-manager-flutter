@@ -32,15 +32,13 @@ class _FormImage {
     this.url = '',
     this.bytes,
     this.name = '',
-    this.uploading = false,
-    this.error,
     this.color,
   });
 
   String url;
   Uint8List? bytes;
   String name;
-  bool uploading;
+  bool uploading = false;
   String? error;
   _ImageColor? color;
 
@@ -1446,7 +1444,7 @@ class _ProductFormState extends State<ProductForm> {
     }
 
     final data = <String, dynamic>{
-      'name': name,
+      'name': _name.text.trim(),
       'brand': _brand.trim(),
       'sku': _sku.text.trim(),
       'supplier': supId,
@@ -1777,7 +1775,7 @@ class _ProductFormState extends State<ProductForm> {
           ),
           Switch(
             value: value,
-            activeThumbColor: ChzColors.pink,
+            activeColor: ChzColors.pink,
             onChanged: onChanged,
           ),
         ],
@@ -2465,6 +2463,8 @@ class _ProductFormState extends State<ProductForm> {
     required String symbol,
   }) {
     final rates = widget.rates;
+    final cost = moreNum(_cost.text);
+    final hasCost = _cost.text.trim().isNotEmpty && cost > 0;
     final sar = rates.sar > 0 ? priceYer / rates.sar : 0.0;
     final usd = rates.usd > 0 ? priceYer / rates.usd : 0.0;
     final profitColor = profit < 0 ? ChzColors.redLight : ChzColors.greenLight;
@@ -2541,7 +2541,7 @@ class _ProductFormState extends State<ProductForm> {
                   border: Border.all(color: profitColor.withValues(alpha: 0.4)),
                 ),
                 child: Text(
-                  price <= 0 || cost <= 0
+                  price <= 0 || !hasCost
                       ? 'أدخل السعر والتكلفة'
                       : '${moreFmtNum(profit)} $symbol (${margin.toStringAsFixed(1)}%)',
                   maxLines: 1,
@@ -2550,7 +2550,7 @@ class _ProductFormState extends State<ProductForm> {
                     fontFamily: 'Tajawal',
                     fontSize: 12.5,
                     fontWeight: FontWeight.w900,
-                    color: price <= 0 || cost <= 0
+                    color: price <= 0 || !hasCost
                         ? ChzColors.violet
                         : profitColor,
                   ),

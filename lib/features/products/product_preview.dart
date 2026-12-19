@@ -6,6 +6,7 @@ import '../../app/theme.dart';
 import '../../core/format.dart';
 import '../../data/models.dart';
 import '../../widgets/common.dart';
+import '../more/more_widgets.dart';
 import 'product_helpers.dart';
 
 /// عرض معاينة المنتج كما يظهر للعميل (قبل الحفظ أو من قائمة المنتجات).
