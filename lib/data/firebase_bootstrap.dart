@@ -1,5 +1,6 @@
 import 'dart:io' show Platform;
 
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
 
@@ -41,6 +42,11 @@ abstract final class FirebaseBootstrap {
       Diag.log('firebase init: start (apps=${Firebase.apps.length})');
       if (Firebase.apps.isEmpty) {
         await Firebase.initializeApp(options: fallbackOptions);
+      }
+      try {
+        await FirebaseAuth.instance.setPersistence(Persistence.LOCAL);
+      } catch (e) {
+        Diag.log('auth persistence LOCAL unsupported/default: $e');
       }
       ready = true;
       bundled = true;

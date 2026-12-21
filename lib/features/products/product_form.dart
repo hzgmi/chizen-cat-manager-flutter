@@ -137,6 +137,7 @@ class _ProductFormState extends State<ProductForm> {
 
   bool _featured = false;
   bool _freeShip = false;
+  bool _codEnabled = true;
   bool _active = true;
   bool _flashEnabled = false;
   bool _ramDisabled = false;
@@ -265,6 +266,7 @@ class _ProductFormState extends State<ProductForm> {
         : 'box_only';
     _featured = moreTruthy(d['featured']);
     _freeShip = moreTruthy(d['freeShip']);
+    _codEnabled = d['codEnabled'] == null ? true : moreTruthy(d['codEnabled']);
     _active = p == null ? true : d['active'] != false;
     _flashEnabled = moreTruthy(d['flashEnabled']);
 
@@ -1500,6 +1502,7 @@ class _ProductFormState extends State<ProductForm> {
       'img': images.isEmpty ? null : images.first,
       'featured': _featured,
       'freeShip': _freeShip,
+      'codEnabled': _codEnabled,
       'flashEnabled': _flashEnabled,
       'flashPrice':
           _flashEnabled && moreNum(_flashPrice.text) > 0
@@ -3063,6 +3066,12 @@ class _ProductFormState extends State<ProductForm> {
           'إيقافه يخفيه من المتجر دون حذفه.',
           _active,
           (v) => setState(() => _active = v),
+        ),
+        _switchRow(
+          'الدفع عند الاستلام',
+          'عند التعطيل يظهر للعميل: هذا المنتج لا يتوفر له دفع عند الاستلام.',
+          _codEnabled,
+          (v) => setState(() => _codEnabled = v),
         ),
         _switchRow(
           'عرض سريع (Flash)',
