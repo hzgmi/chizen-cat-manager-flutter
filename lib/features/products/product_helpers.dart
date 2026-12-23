@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 
+import '../../data/cat_form_specs.dart';
 import '../../data/models.dart';
 import '../more/more_widgets.dart';
 
@@ -330,17 +331,62 @@ String _weightKey(dynamic raw) {
   return s;
 }
 
-/// أوزان السوبر ماركت [{kg, label, price, image}].
+/// استخراج الوزن بالكيلوجرام من نص مثل: 250 جم / 500 جرام / 1.5 كجم / 2kg.
+double? _kgFromWeightText(String text) {
+  final t = text.trim();
+  if (t.isEmpty) return null;
+  final m = RegExp(r'([0-9]+(?:\.[0-9]+)?)').firstMatch(t);
+  if (m == null) return null;
+  final n = double.tryParse(m.group(1) ?? '');
+  if (n == null) return null;
+  final lower = t.toLowerCase();
+  final isKg = lower.contains('كجم') ||
+      lower.contains('كيلو') ||
+      RegExp(r'(^|[^a-z])kg([^a-z]|$)').hasMatch(lower);
+  if (isKg) return n;
+  final isGrams = lower.contains('جرام') ||
+      lower.contains('غرام') ||
+      lower.contains('جم') ||
+      RegExp(r'(^|[^a-z])g([^a-z]|$)').hasMatch(lower);
+  if (isGrams) return n / 1000.0;
+  return null;
+}
+
+/// أوزان السوبر ماركت [{kg, grams, unit, label, price, image}].
+/// يدعم الجرامات (مثل 250 جم = 0.25 كجم) والبيانات القديمة بالكيلو.
 List<Map<String, dynamic>> productWeightOptions(Map<String, dynamic> p) {
   final out = <Map<String, dynamic>>[];
-  void add(dynamic rawKg, {num price = 0, String image = '', String label = ''}) {
-    final key = _weightKey(rawKg);
+  void add(
+    dynamic rawKg, {
+    num price = 0,
+    String image = '',
+    String label = '',
+    dynamic gramsRaw,
+  }) {
+    var source = rawKg;
+    var lbl = label.trim();
+    if (source is String) {
+      final parsed = _kgFromWeightText(source);
+      if (parsed != null) {
+        if (lbl.isEmpty) lbl = source.trim();
+        source = parsed;
+      }
+    }
+    final key = _weightKey(source);
     if (key.isEmpty) return;
-    final kg = int.tryParse(key) ?? double.tryParse(key) ?? key;
+    final kgNum = double.tryParse(key);
+    final kg = int.tryParse(key) ?? kgNum ?? key;
+    final explicitGrams = asDouble(gramsRaw);
+    final grams = explicitGrams > 0
+        ? explicitGrams.round()
+        : (kgNum != null ? (kgNum * 1000).round() : null);
+    final finalLabel = weightLabelForKey(key, label: lbl);
     out.add(<String, dynamic>{
       'kg': kg,
       'key': key,
-      'label': label.trim().isEmpty ? '$key كجم' : label.trim(),
+      if (grams != null) 'grams': grams,
+      if (grams != null) 'unit': grams < 1000 ? 'g' : 'kg',
+      'label': finalLabel,
       'price': price,
       'image': image.trim(),
     });
@@ -350,11 +396,23 @@ List<Map<String, dynamic>> productWeightOptions(Map<String, dynamic> p) {
   if (raw is List) {
     for (final e in raw) {
       if (e is Map) {
+        final lbl = asString(e['label'] ?? '').trim();
+        final gramsRaw = e['grams'];
+        dynamic rawKg;
+        if (e['kg'] != null) {
+          rawKg = e['kg'];
+        } else if (asDouble(gramsRaw) > 0) {
+          rawKg = asDouble(gramsRaw) / 1000.0;
+        } else {
+          final src = lbl.isNotEmpty ? lbl : asString(e['value'] ?? '');
+          rawKg = _kgFromWeightText(src) ?? e['value'] ?? e['label'];
+        }
         add(
-          e['kg'] ?? e['value'] ?? e['label'],
+          rawKg,
           price: asDouble(e['price'] ?? 0),
           image: asString(e['image'] ?? ''),
-          label: asString(e['label'] ?? ''),
+          label: lbl,
+          gramsRaw: gramsRaw,
         );
       } else {
         add(e);
@@ -368,6 +426,7 @@ List<Map<String, dynamic>> productWeightOptions(Map<String, dynamic> p) {
           price: asDouble(v['price'] ?? 0),
           image: asString(v['image'] ?? ''),
           label: asString(v['label'] ?? ''),
+          gramsRaw: v['grams'],
         );
       } else {
         add(kg);

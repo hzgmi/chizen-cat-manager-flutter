@@ -11,6 +11,7 @@ import '../../core/format.dart';
 import '../../data/ai_service.dart';
 import '../../data/cat_catalog.dart';
 import '../../data/cat_cats.dart';
+import '../../data/cat_form_specs.dart';
 import '../../data/models.dart';
 import '../../state/cat_controller.dart';
 import '../../widgets/common.dart';
@@ -128,6 +129,8 @@ class _ProductFormState extends State<ProductForm> {
   late final TextEditingController _flashStock;
   late final TextEditingController _flashEndsAt;
   late final TextEditingController _newSubcat;
+  final TextEditingController _customWeight = TextEditingController();
+  String _customWeightUnit = 'g';
 
   String _brand = '';
   String _currency = 'YER';
@@ -169,6 +172,9 @@ class _ProductFormState extends State<ProductForm> {
   final Map<String, TextEditingController> _weightPrices =
       <String, TextEditingController>{};
   final Map<String, String> _weightImages = <String, String>{};
+  final Map<String, String> _weightLabels = <String, String>{};
+  final Map<String, TextEditingController> _attrCtrls =
+      <String, TextEditingController>{};
 
   List<Map<String, String>> _legacyColors = <Map<String, String>>[];
   List<Map<String, dynamic>> _supplierList = <Map<String, dynamic>>[];
@@ -178,9 +184,11 @@ class _ProductFormState extends State<ProductForm> {
 
   final GlobalKey _imagesKey = GlobalKey();
   final GlobalKey _basicKey = GlobalKey();
+  final GlobalKey _categoryKey = GlobalKey();
   final GlobalKey _pricingKey = GlobalKey();
   final GlobalKey _stockKey = GlobalKey();
   final GlobalKey _sizesKey = GlobalKey();
+  final GlobalKey _packagingKey = GlobalKey();
   final GlobalKey _variantsKey = GlobalKey();
   final GlobalKey _weightsKey = GlobalKey();
   final GlobalKey _colorsKey = GlobalKey();
@@ -189,6 +197,8 @@ class _ProductFormState extends State<ProductForm> {
   final GlobalKey _actionsKey = GlobalKey();
 
   bool get _isNew => widget.existing == null;
+
+  CatFormProfile get _profile => catFormProfile(_writeCategory);
 
   String get _writeCategory {
     final existingCat = widget.existing == null
@@ -283,6 +293,7 @@ class _ProductFormState extends State<ProductForm> {
     }
 
     _initSpecs(p);
+    _initCategoryFields(p);
     _initAddons(p);
     _initImages(p);
     _initSizes(p);
@@ -305,6 +316,79 @@ class _ProductFormState extends State<ProductForm> {
     for (final r in rows) {
       _specs.add(_SpecRow(key: r['key'] ?? '', value: r['value'] ?? ''));
     }
+    if (_specs.isEmpty) _specs.add(_SpecRow());
+  }
+
+  void _initCategoryFields(ProductRecord? p) {
+    final profile = _profile;
+    for (final f in profile.allFields) {
+      _attrCtrls[f.key] = TextEditingController();
+    }
+    if (p == null) return;
+    final d = p.data;
+    final attrs = asMap(d['attributes']);
+
+    String topLevel(CatFieldDef f) {
+      const keys = <String>{
+        'unit',
+        'netWeight',
+        'netWeightUnit',
+        'expiryDate',
+        'countryOfOrigin',
+        'packageType',
+        'storageMethod',
+      };
+      if (!keys.contains(f.key)) return '';
+      return f.isNumber
+          ? _numText(d[f.key])
+          : asString(d[f.key]).trim();
+    }
+
+    String specFallback(CatFieldDef f) {
+      for (final row in _specs) {
+        final k = row.key.text.trim();
+        if (k == f.label || k == f.key) return row.value.text.trim();
+      }
+      return '';
+    }
+
+    String initialFor(CatFieldDef f) {
+      var v = asString(attrs[f.key]).trim();
+      if (v.isEmpty) v = topLevel(f);
+      if (v.isEmpty) v = specFallback(f);
+      if (v.isEmpty && profile.category == 'supermarket') {
+        final w = moreNum(_weight.text);
+        if (w > 0) {
+          if (f.key == 'netWeight') v = _numText(w);
+          if (f.key == 'netWeightUnit') v = 'كجم';
+        }
+      }
+      return v;
+    }
+
+    for (final f in profile.allFields) {
+      _attrCtrls[f.key]!.text = initialFor(f);
+    }
+
+    // ننقل المواصفات القديمة المطابقة لحقول القسم إلى الحقول المخصصة
+    // حتى لا تظهر مرتين في المحرر.
+    final labels = <String>{};
+    for (final f in profile.allFields) {
+      labels.add(f.label);
+      labels.add(f.key);
+    }
+    final kept = <_SpecRow>[];
+    for (final row in _specs) {
+      final k = row.key.text.trim();
+      if (labels.contains(k)) {
+        row.dispose();
+        continue;
+      }
+      kept.add(row);
+    }
+    _specs
+      ..clear()
+      ..addAll(kept);
     if (_specs.isEmpty) _specs.add(_SpecRow());
   }
 
@@ -371,6 +455,9 @@ class _ProductFormState extends State<ProductForm> {
           : asString(w['key']).trim();
       if (key.isEmpty) continue;
       _weights.add(key);
+      final lbl = asString(w['label']).trim();
+      _weightLabels[key] =
+          lbl.isNotEmpty ? lbl : weightLabelForKey(key, label: '');
       _weightPrices[key] = TextEditingController(text: _numText(w['price']));
       _weightImages[key] = asString(w['image']).trim();
     }
@@ -515,6 +602,10 @@ class _ProductFormState extends State<ProductForm> {
     _flashStock.dispose();
     _flashEndsAt.dispose();
     _newSubcat.dispose();
+    _customWeight.dispose();
+    for (final c in _attrCtrls.values) {
+      c.dispose();
+    }
     for (final r in _specs) {
       r.dispose();
     }
@@ -710,6 +801,7 @@ class _ProductFormState extends State<ProductForm> {
   }
 
   void _detectIphone() {
+    if (!_profile.showRamStorage) return;
     if (_ramDisabled) return;
     if (isIphoneProduct(_brand, _name.text)) {
       setState(() => _ramDisabled = true);
@@ -1142,13 +1234,61 @@ class _ProductFormState extends State<ProductForm> {
     });
   }
 
+  String _weightLabel(String key) =>
+      weightLabelForKey(key, label: _weightLabels[key] ?? '');
+
   void _toggleWeight(String value) {
+    final key = value.trim();
+    if (key.isEmpty) return;
     setState(() {
-      if (!_weights.remove(value)) {
-        _weights.add(value);
-        _weightPrices.putIfAbsent(value, () => TextEditingController());
-      }
+      if (_weights.remove(key)) return;
+      _weights.add(key);
+      _weightLabels[key] =
+          weightLabelForKey(key, label: _weightLabels[key] ?? '');
+      _weightPrices.putIfAbsent(key, () => TextEditingController());
     });
+  }
+
+  void _selectWeightKey(String key, {String label = ''}) {
+    final k = key.trim();
+    if (k.isEmpty) return;
+    setState(() {
+      _weights.add(k);
+      if (label.trim().isNotEmpty) {
+        _weightLabels[k] = label.trim();
+      } else {
+        _weightLabels.putIfAbsent(k, () => weightLabelForKey(k));
+      }
+      _weightPrices.putIfAbsent(k, () => TextEditingController());
+    });
+  }
+
+  void _addCustomWeight() {
+    final raw = _customWeight.text.trim().replaceAll(',', '.');
+    final n = double.tryParse(raw);
+    if (n == null || n <= 0) {
+      _snack('⚠️ أدخل وزناً صحيحاً أكبر من صفر', error: true);
+      return;
+    }
+    final grams = _customWeightUnit == 'g'
+        ? n.round()
+        : (n * 1000).round();
+    if (grams < 1) {
+      _snack('⚠️ الوزن يجب أن يكون جراماً واحداً على الأقل', error: true);
+      return;
+    }
+    if (grams > 1000000) {
+      _snack('⚠️ الوزن كبير جداً', error: true);
+      return;
+    }
+    final key = formatWeightKeyKg(grams / 1000);
+    final amount = _customWeightUnit == 'g'
+        ? formatWeightNumber(grams.toDouble())
+        : formatWeightNumber(grams / 1000);
+    final label = _customWeightUnit == 'g' ? '$amount جم' : '$amount كجم';
+    _selectWeightKey(key, label: label);
+    _customWeight.clear();
+    _snack('✅ تمت إضافة الوزن: $label');
   }
 
   List<String> _orderedValues(Set<String> selected, List<String> standard) {
@@ -1218,6 +1358,84 @@ class _ProductFormState extends State<ProductForm> {
     setState(() => _flashEndsAt.text = _fmtDateInput(dt));
   }
 
+  Future<void> _pickAttrDate(CatFieldDef f) async {
+    final ctrl = _attrCtrls[f.key];
+    if (ctrl == null) return;
+    final now = DateTime.now();
+    final minDate = DateTime(now.year - 5);
+    final maxDate = DateTime(now.year + 15);
+    var initial = DateTime.tryParse(ctrl.text.trim()) ?? now;
+    if (initial.isBefore(minDate)) initial = now;
+    if (initial.isAfter(maxDate)) initial = now;
+    final date = await showDatePicker(
+      context: context,
+      initialDate: initial,
+      firstDate: minDate,
+      lastDate: maxDate,
+    );
+    if (date == null || !mounted) return;
+    String two(int n) => n.toString().padLeft(2, '0');
+    setState(() {
+      ctrl.text = '${date.year}-${two(date.month)}-${two(date.day)}';
+    });
+  }
+
+  // ───────────────────────── حقول القسم (attributes) ─────────────────────────
+
+  String _attrRaw(String key) => (_attrCtrls[key]?.text ?? '').trim();
+
+  Map<String, String> _attributesRaw() {
+    final out = <String, String>{};
+    final existing = widget.existing;
+    if (existing != null) {
+      final saved = asMap(existing.data['attributes']);
+      saved.forEach((k, v) {
+        final t = asString(v).trim();
+        if (t.isNotEmpty) out[k] = t;
+      });
+    }
+    for (final f in _profile.allFields) {
+      final v = _attrRaw(f.key);
+      if (v.isEmpty) {
+        out.remove(f.key);
+      } else {
+        out[f.key] = v;
+      }
+    }
+    return out;
+  }
+
+  String _withUnit(String value, String unit) {
+    final v = value.trim();
+    final u = unit.trim();
+    if (v.isEmpty || u.isEmpty) return v;
+    if (v.endsWith(u)) return v;
+    return '$v $u';
+  }
+
+  Map<String, String> _attributesDisplay(Map<String, String> raw) {
+    final out = <String, String>{};
+    for (final f in _profile.allFields) {
+      final v = (raw[f.key] ?? '').trim();
+      if (v.isEmpty) continue;
+      if (f.key == 'netWeightUnit') continue;
+      if (f.key == 'netWeight') {
+        out[f.label] = _withUnit(v, (raw['netWeightUnit'] ?? '').trim());
+        continue;
+      }
+      out[f.label] = _withUnit(v, f.unit);
+    }
+    return out;
+  }
+
+  num? _attrNumber(String key) {
+    final raw = _attrRaw(key).replaceAll(',', '.');
+    if (raw.isEmpty) return null;
+    final n = double.tryParse(raw);
+    if (n == null) return null;
+    return _numOut(n);
+  }
+
   // ───────────────────────── الحفظ ─────────────────────────
 
   num _numOut(double v) => v == v.roundToDouble() ? v.round() : v;
@@ -1262,7 +1480,7 @@ class _ProductFormState extends State<ProductForm> {
       _snack('⚠️ ارفع صورة واحدة على الأقل', error: true);
       return;
     }
-    if (!_ramDisabled && _storages.isNotEmpty) {
+    if (_profile.showRamStorage && !_ramDisabled && _storages.isNotEmpty) {
       final missing = _sortedNumeric(_storages)
           .where((s) => (_storageRam[s]?.text ?? '').trim().isEmpty)
           .toList();
@@ -1329,6 +1547,8 @@ class _ProductFormState extends State<ProductForm> {
     required List<_FormImage> readyImages,
     Timestamp? flashEnd,
   }) {
+    final profile = _profile;
+    final attributes = _attributesRaw();
     final rates = widget.rates;
     final currency = _normalizeCurrency(_currency);
     final priceYer = currency == 'SAR'
@@ -1348,7 +1568,19 @@ class _ProductFormState extends State<ProductForm> {
         moreNum(_minOrder.text) < 1 ? 1 : moreNum(_minOrder.text).round();
     final threshold =
         moreNum(_threshold.text) < 0 ? 5 : moreNum(_threshold.text).round();
-    final weight = moreNum(_weight.text);
+    var weight = moreNum(_weight.text);
+    if (profile.category == 'supermarket') {
+      final nw =
+          double.tryParse((attributes['netWeight'] ?? '').replaceAll(',', '.'));
+      final nwu = (attributes['netWeightUnit'] ?? '').trim();
+      if (nw != null && nw > 0) {
+        if (nwu == 'جرام') {
+          weight = nw / 1000;
+        } else if (nwu == 'كجم') {
+          weight = nw;
+        }
+      }
+    }
     final boxes = moreNum(_boxes.text) < 1 ? 1 : moreNum(_boxes.text).round();
     final sup = _selectedSupplier();
     final supId = sup == null ? null : _supplierIdOf(sup);
@@ -1396,6 +1628,11 @@ class _ProductFormState extends State<ProductForm> {
       final v = row.value.text.trim();
       if (k.isNotEmpty && v.isNotEmpty) specs[k] = v;
     }
+    // نعكس حقول القسم المخصصة داخل specs لتظهر في الموقع الحالي (المواصفات)
+    final attributesDisplay = _attributesDisplay(attributes);
+    attributesDisplay.forEach((k, v) {
+      specs[k] = v;
+    });
 
     final features = _features.text
         .split(RegExp(r'[\n;•]+'))
@@ -1444,11 +1681,16 @@ class _ProductFormState extends State<ProductForm> {
     final weightOptions = <Map<String, dynamic>>[];
     for (final w in _sortedNumeric(_weights)) {
       final kgNum = double.tryParse(w);
+      final grams = kgNum != null
+          ? (kgNum * 1000).round()
+          : weightGramsForKey(w);
       weightOptions.add(<String, dynamic>{
         'kg': kgNum != null && kgNum == kgNum.roundToDouble()
             ? kgNum.toInt()
             : (kgNum ?? w),
-        'label': '$w كجم',
+        if (grams != null) 'grams': grams,
+        if (grams != null) 'unit': grams < 1000 ? 'g' : 'kg',
+        'label': _weightLabel(w),
         'price': moreNum(_weightPrices[w]?.text),
         'image': (_weightImages[w] ?? '').trim(),
       });
@@ -1471,6 +1713,7 @@ class _ProductFormState extends State<ProductForm> {
       'description': _desc.text.trim(),
       'features': features,
       'specs': specs,
+      'attributes': attributes,
       'currency': currency,
       'price': price,
       'priceYER': priceYer.round(),
@@ -1521,6 +1764,60 @@ class _ProductFormState extends State<ProductForm> {
       'updatedAt': FieldValue.serverTimestamp(),
       'updatedBy': uid,
     };
+
+    if (profile.category == 'supermarket') {
+      final unit = (attributes['unit'] ?? '').trim();
+      final netValue = _attrNumber('netWeight');
+      final netUnit = (attributes['netWeightUnit'] ?? '').trim();
+      num? netGrams;
+      if (netValue != null && netValue > 0) {
+        if (netUnit == 'جرام') {
+          netGrams = _numOut(netValue.toDouble());
+        } else if (netUnit == 'كجم') {
+          netGrams = _numOut(netValue.toDouble() * 1000);
+        }
+      }
+      String weightUnit = '';
+      if (netUnit == 'جرام') {
+        weightUnit = 'g';
+      } else if (netUnit == 'كجم') {
+        weightUnit = 'kg';
+      } else if (netUnit == 'مل') {
+        weightUnit = 'ml';
+      } else if (netUnit == 'لتر') {
+        weightUnit = 'l';
+      }
+      data['unit'] = unit.isEmpty ? null : unit;
+      data['netWeight'] = netValue;
+      data['netWeightUnit'] = netUnit.isEmpty ? null : netUnit;
+      data['netWeightGrams'] = netGrams;
+      data['weightUnit'] = weightUnit.isEmpty ? null : weightUnit;
+      data['expiryDate'] =
+          (attributes['expiryDate'] ?? '').trim().isEmpty
+              ? null
+              : attributes['expiryDate']!.trim();
+      data['packageType'] =
+          (attributes['packageType'] ?? '').trim().isEmpty
+              ? null
+              : attributes['packageType']!.trim();
+      data['storageMethod'] =
+          (attributes['storageMethod'] ?? '').trim().isEmpty
+              ? null
+              : attributes['storageMethod']!.trim();
+      data['countryOfOrigin'] =
+          (attributes['countryOfOrigin'] ?? '').trim().isEmpty
+              ? null
+              : attributes['countryOfOrigin']!.trim();
+    } else {
+      for (final k in const <String>['expiryDate', 'countryOfOrigin']) {
+        final v = (attributes[k] ?? '').trim();
+        if (v.isNotEmpty) {
+          data[k] = v;
+        } else if (widget.existing != null) {
+          data[k] = null;
+        }
+      }
+    }
 
     final existing = widget.existing;
     if (existing == null) {
@@ -1810,11 +2107,15 @@ class _ProductFormState extends State<ProductForm> {
     ValueChanged<String> onTap, {
     double spacing = 6,
   }) {
+    final all = <String>[...values];
+    for (final s in selected) {
+      if (!all.contains(s)) all.add(s);
+    }
     return Wrap(
       spacing: spacing,
       runSpacing: spacing,
       children: [
-        for (final v in values)
+        for (final v in all)
           MoreSelectChip(
             label: v,
             selected: selected.contains(v),
@@ -1851,6 +2152,7 @@ class _ProductFormState extends State<ProductForm> {
 
   @override
   Widget build(BuildContext context) {
+    final profile = _profile;
     final price = moreNum(_price.text);
     final cost = moreNum(_cost.text);
     final profit = price - cost;
@@ -1870,6 +2172,7 @@ class _ProductFormState extends State<ProductForm> {
         _jumpChips(),
         _imagesSection(),
         _basicSection(),
+        if (profile.hasFields) _categoryFieldsSection(),
         _pricingSection(
           price: price,
           profit: profit,
@@ -1878,29 +2181,33 @@ class _ProductFormState extends State<ProductForm> {
           symbol: symbol,
         ),
         _stockSection(),
-        _sizesSection(),
-        _variantsSection(),
-        _weightsSection(),
-        _colorsSection(),
+        if (profile.hasSizes) _sizesSection(),
+        if (profile.showPackaging) _packagingSection(),
+        if (profile.showRamStorage) _variantsSection(),
+        if (profile.showWeightOptions) _weightsSection(),
+        if (profile.showColors) _colorsSection(),
         _optionsSection(),
-        _addonsSection(),
+        if (profile.showAddons) _addonsSection(),
         _actionsSection(),
       ],
     );
   }
 
   Widget _jumpChips() {
+    final profile = _profile;
     final entries = <(String, GlobalKey)>[
       ('📷 الصور', _imagesKey),
       ('📝 الأساسية', _basicKey),
+      if (profile.hasFields) ('📋 خصائص القسم', _categoryKey),
       ('💰 التسعير', _pricingKey),
       ('📦 المخزون', _stockKey),
-      ('📏 المقاسات', _sizesKey),
-      ('⚙️ الخيارات', _variantsKey),
-      ('⚖️ الأوزان', _weightsKey),
-      ('🎨 الألوان', _colorsKey),
+      if (profile.hasSizes) ('📏 المقاسات', _sizesKey),
+      if (profile.showPackaging) ('📦 التعبئة', _packagingKey),
+      if (profile.showRamStorage) ('⚙️ الرام والتخزين', _variantsKey),
+      if (profile.showWeightOptions) ('⚖️ الأوزان', _weightsKey),
+      if (profile.showColors) ('🎨 الألوان', _colorsKey),
       ('⭐ العرض', _optionsKey),
-      ('➕ الإضافات', _addonsKey),
+      if (profile.showAddons) ('➕ الإضافات', _addonsKey),
     ];
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
@@ -2211,15 +2518,17 @@ class _ProductFormState extends State<ProductForm> {
                             tip: 'تأخير',
                           ),
                         const Spacer(),
-                        _miniBtn(
-                          Icons.palette_rounded,
-                          () => _pickColorForImage(index),
-                          tip: 'ربط بلون',
-                          color: color == null
-                              ? Colors.white
-                              : colorFromHex(color.hex),
-                        ),
-                        const SizedBox(width: 3),
+                        if (_profile.showColors) ...[
+                          _miniBtn(
+                            Icons.palette_rounded,
+                            () => _pickColorForImage(index),
+                            tip: 'ربط بلون',
+                            color: color == null
+                                ? Colors.white
+                                : colorFromHex(color.hex),
+                          ),
+                          const SizedBox(width: 3),
+                        ],
                         _miniBtn(
                           Icons.close_rounded,
                           () => _removeImage(index),
@@ -2294,7 +2603,7 @@ class _ProductFormState extends State<ProductForm> {
           label: 'اسم المنتج',
           required: true,
           controller: _name,
-          hint: 'مثال: آيفون 16 برو ماكس 256GB',
+          hint: _profile.nameHint,
           onChanged: (_) => _detectIphone(),
         ),
         _gap(),
@@ -2400,7 +2709,7 @@ class _ProductFormState extends State<ProductForm> {
         _field(
           label: 'المميزات (كل ميزة في سطر)',
           controller: _features,
-          hint: 'شاشة Super Retina XDR\nبطارية تدوم طوال اليوم',
+          hint: _profile.featuresHint,
           maxLines: 5,
         ),
         _gap(),
@@ -2471,6 +2780,125 @@ class _ProductFormState extends State<ProductForm> {
           if (i != _specs.length - 1) const SizedBox(height: 6),
         ],
       ],
+    );
+  }
+
+  // ───────────────────────── 2ب) خصائص القسم ─────────────────────────
+
+  Widget _categoryFieldsSection() {
+    final profile = _profile;
+    final children = <Widget>[];
+    for (var gi = 0; gi < profile.groups.length; gi++) {
+      final group = profile.groups[gi];
+      if (gi > 0) children.add(_gap(14));
+      children.add(_label(group.title));
+      if (group.note.trim().isNotEmpty) {
+        children.add(const SizedBox(height: 4));
+        children.add(
+          Text(
+            group.note,
+            style: const TextStyle(
+              fontFamily: 'Tajawal',
+              fontSize: 10,
+              height: 1.5,
+              color: Color(0xFF8B7BAA),
+            ),
+          ),
+        );
+      }
+      children.add(const SizedBox(height: 8));
+      final fields = group.fields;
+      var i = 0;
+      while (i < fields.length) {
+        final f = fields[i];
+        final next = i + 1 < fields.length ? fields[i + 1] : null;
+        if (!f.isMultiline &&
+            !f.isDate &&
+            next != null &&
+            !next.isMultiline &&
+            !next.isDate) {
+          children.add(_row2(_categoryField(f), _categoryField(next)));
+          i += 2;
+        } else {
+          children.add(_categoryField(f));
+          i += 1;
+        }
+        if (i < fields.length) children.add(_gap());
+      }
+    }
+    return _section(
+      _categoryKey,
+      profile.title,
+      note:
+          'حقول خاصة بقسم ${catDisplayName(_writeCategory, widget.categoryNames)} فقط — تظهر تلقائياً ضمن مواصفات المنتج.',
+      children: children,
+    );
+  }
+
+  Widget _categoryField(CatFieldDef f) {
+    final ctrl =
+        _attrCtrls.putIfAbsent(f.key, () => TextEditingController());
+    if (f.isChoice) {
+      final current = ctrl.text.trim();
+      final opts = <String>[...f.choices];
+      if (current.isNotEmpty && !opts.contains(current)) opts.add(current);
+      return _dropdown<String>(
+        label: f.label,
+        value: current.isEmpty ? null : current,
+        hint: '— اختر —',
+        note: f.note.isEmpty ? null : f.note,
+        items: [
+          for (final o in opts)
+            DropdownMenuItem<String>(
+              value: o,
+              child: Text(o, maxLines: 1, overflow: TextOverflow.ellipsis),
+            ),
+        ],
+        onChanged: (v) => setState(() => ctrl.text = (v ?? '').trim()),
+      );
+    }
+    if (f.isDate) {
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          Expanded(
+            child: _field(
+              label: f.label,
+              controller: ctrl,
+              hint: f.hint.isEmpty ? 'YYYY-MM-DD' : f.hint,
+              note: f.note.isEmpty ? null : f.note,
+              textDirection: TextDirection.ltr,
+            ),
+          ),
+          const SizedBox(width: 6),
+          MoreActionButton(
+            label: 'اختيار',
+            icon: Icons.event_rounded,
+            onTap: () => _pickAttrDate(f),
+          ),
+        ],
+      );
+    }
+    if (f.isMultiline) {
+      return _field(
+        label: f.label,
+        controller: ctrl,
+        hint: f.hint,
+        note: f.note.isEmpty ? null : f.note,
+        maxLines: 3,
+      );
+    }
+    final numeric = f.isNumber;
+    return _field(
+      label: f.label,
+      controller: ctrl,
+      hint: f.hint.isEmpty && f.unit.isNotEmpty ? '(${f.unit})' : f.hint,
+      note: f.note.isEmpty ? null : f.note,
+      keyboardType:
+          numeric ? const TextInputType.numberWithOptions(decimal: true) : null,
+      formatters: numeric
+          ? [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))]
+          : null,
     );
   }
 
@@ -2608,6 +3036,23 @@ class _ProductFormState extends State<ProductForm> {
   // ───────────────────────── 4) المخزون ─────────────────────────
 
   Widget _stockSection() {
+    final thresholdField = _field(
+      label: 'حد التنبيه للمخزون',
+      controller: _threshold,
+      hint: '5',
+      keyboardType: TextInputType.number,
+      formatters: [FilteringTextInputFormatter.digitsOnly],
+      note: 'يظهر تنبيه عند وصول المخزون لهذا الحد.',
+    );
+    final weightField = _field(
+      label: 'الوزن (كجم)',
+      controller: _weight,
+      hint: 'اختياري',
+      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+      formatters: [
+        FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
+      ],
+    );
     return _section(
       _stockKey,
       'المخزون',
@@ -2630,25 +3075,10 @@ class _ProductFormState extends State<ProductForm> {
           ),
         ),
         _gap(),
-        _row2(
-          _field(
-            label: 'حد التنبيه للمخزون',
-            controller: _threshold,
-            hint: '5',
-            keyboardType: TextInputType.number,
-            formatters: [FilteringTextInputFormatter.digitsOnly],
-            note: 'يظهر تنبيه عند وصول المخزون لهذا الحد.',
-          ),
-          _field(
-            label: 'الوزن (كجم)',
-            controller: _weight,
-            hint: 'اختياري',
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            formatters: [
-              FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
-            ],
-          ),
-        ),
+        if (_profile.showBaseWeight)
+          _row2(thresholdField, weightField)
+        else
+          thresholdField,
       ],
     );
   }
@@ -2656,23 +3086,46 @@ class _ProductFormState extends State<ProductForm> {
   // ───────────────────────── 5) المقاسات ─────────────────────────
 
   Widget _sizesSection() {
+    final profile = _profile;
+    final children = <Widget>[];
+    if (profile.showSizes) {
+      children.add(_label('مقاسات الملابس (XS - XXL)'));
+      children.add(const SizedBox(height: 6));
+      children.add(_chips(kClothingSizes, _sizes, (v) => _toggleIn(_sizes, v)));
+    }
+    if (profile.showKidSizes) {
+      if (children.isNotEmpty) children.add(_gap(12));
+      children.add(_label('مقاسات الأطفال'));
+      children.add(const SizedBox(height: 6));
+      children.add(
+        _chips(kKidSizeOptions, _kidSizes, (v) => _toggleIn(_kidSizes, v)),
+      );
+    }
+    if (profile.showShoeSizes) {
+      if (children.isNotEmpty) children.add(_gap(12));
+      children.add(_label('مقاسات الأحذية'));
+      children.add(const SizedBox(height: 6));
+      children.add(
+        _chips(kShoeSizeOptions, _shoeSizes, (v) => _toggleIn(_shoeSizes, v)),
+      );
+    }
     return _section(
       _sizesKey,
-      'المقاسات والتعبئة',
-      note: 'اختر المقاسات المتوفرة — تظهر للعميل كخيارات.',
+      'المقاسات',
+      note:
+          'اختر المقاسات المتوفرة — تظهر للعميل كخيارات. المقاسات المخصصة المحفوظة سابقاً تظهر أيضاً.',
+      children: children,
+    );
+  }
+
+  // ───────────────────────── التعبئة والبيع ─────────────────────────
+
+  Widget _packagingSection() {
+    return _section(
+      _packagingKey,
+      'التعبئة والبيع',
+      note: 'عدد القطع في الكرتون وطريقة البيع للجملة أو القطعة.',
       children: [
-        _label('مقاسات الملابس'),
-        const SizedBox(height: 6),
-        _chips(kClothingSizes, _sizes, (v) => _toggleIn(_sizes, v)),
-        _gap(12),
-        _label('مقاسات الأطفال'),
-        const SizedBox(height: 6),
-        _chips(kKidSizeOptions, _kidSizes, (v) => _toggleIn(_kidSizes, v)),
-        _gap(12),
-        _label('مقاسات الأحذية'),
-        const SizedBox(height: 6),
-        _chips(kShoeSizeOptions, _shoeSizes, (v) => _toggleIn(_shoeSizes, v)),
-        _gap(12),
         _row2(
           _field(
             label: 'عدد القطع في الكرتون',
@@ -2867,17 +3320,74 @@ class _ProductFormState extends State<ProductForm> {
   // ───────────────────────── 7) الأوزان ─────────────────────────
 
   Widget _weightsSection() {
+    final keys = <String>[];
+    for (final p in kCatWeightPresets) {
+      if (!keys.contains(p.kgKey)) keys.add(p.kgKey);
+    }
+    final extras = _weights.where((k) => !keys.contains(k)).toList();
+    extras.sort((a, b) {
+      final na = double.tryParse(a);
+      final nb = double.tryParse(b);
+      if (na != null && nb != null) return na.compareTo(nb);
+      return a.compareTo(b);
+    });
+    keys.addAll(extras);
     return _section(
       _weightsKey,
-      'أوزان البيع',
+      'أوزان البيع (جرام / كجم)',
       note:
-          'للمواد الغذائية: اختر الأوزان المتوفرة وحدد سعر وصورة كل وزن (اختياري).',
+          'للسوبر ماركت: اختر الأوزان المتوفرة بالجرام أو الكيلو (مثل 250 جم، 500 جم، 1 كجم) وحدد سعر وصورة كل وزن. السعر الكامل للوزن المختار.',
       children: [
-        _chips(kWeightValues, _weights, _toggleWeight),
+        _label('اختر الأوزان المتوفرة (جرام / كجم)'),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            for (final k in keys)
+              MoreSelectChip(
+                label: _weightLabel(k),
+                selected: _weights.contains(k),
+                onTap: () => _toggleWeight(k),
+              ),
+          ],
+        ),
         if (_weights.isNotEmpty) ...[
           _gap(),
           for (final w in _sortedNumeric(_weights)) _weightEditorRow(w),
         ],
+        _gap(12),
+        _label('إضافة وزن مخصص'),
+        const SizedBox(height: 6),
+        _row2(
+          _field(
+            label: 'الوزن',
+            controller: _customWeight,
+            hint: _customWeightUnit == 'g' ? 'مثال: 250' : 'مثال: 1.5',
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            formatters: [
+              FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
+            ],
+          ),
+          _dropdown<String>(
+            label: 'الوحدة',
+            value: _customWeightUnit,
+            items: const [
+              DropdownMenuItem<String>(value: 'g', child: Text('جرام')),
+              DropdownMenuItem<String>(value: 'kg', child: Text('كيلوجرام')),
+            ],
+            onChanged: (v) => setState(
+              () => _customWeightUnit = v == 'kg' ? 'kg' : 'g',
+            ),
+          ),
+        ),
+        const SizedBox(height: 8),
+        MoreActionButton(
+          label: 'إضافة وزن مخصص',
+          icon: Icons.add_rounded,
+          expand: true,
+          onTap: _addCustomWeight,
+        ),
       ],
     );
   }
@@ -2907,7 +3417,7 @@ class _ProductFormState extends State<ProductForm> {
             children: [
               Expanded(
                 child: Text(
-                  '$weight كجم',
+                  _weightLabel(weight),
                   style: const TextStyle(
                     fontFamily: 'Tajawal',
                     fontSize: 11.5,
